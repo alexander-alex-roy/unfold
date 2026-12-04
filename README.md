@@ -79,6 +79,22 @@ The first browser run streams ~385 MB of quantised weights into the Cache API
 (`transformers-cache`), asks for persistent storage via `navigator.storage.persist()`, and reuses
 them offline afterwards. The pill in the header shows the cached size; clicking it clears the cache.
 
+## Deploy
+
+Live at **https://alexander-alex-roy.github.io/docling-web/** — every push to `main` publishes it.
+
+GitHub Pages cannot set response headers, and without `COOP`/`COEP` the page is not
+`crossOriginIsolated`, so `SharedArrayBuffer` is missing and inference silently drops to a single
+thread. `sw.js` therefore adds `COOP`/`COEP`/`CORP` to same-origin responses and the page reloads
+once when the worker takes control. Verified on the live URL: first load `crossOriginIsolated=false`,
+after reload `true`, `SharedArrayBuffer` present.
+
+The service worker caches the app shell only; the 385 MB of weights stay in the `transformers-cache`
+bucket that the app manages, so deploys never re-download the model.
+
+Any other static host works too. `_headers` carries the real headers for Netlify/Cloudflare Pages,
+which is faster than the reload trick because isolation is there on the first response.
+
 ## Limits worth knowing
 
 - **No WebGPU → slow.** On a CPU-only device the browser engine runs, but at roughly 0.4–1.5 tok/s
