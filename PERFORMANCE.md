@@ -308,3 +308,22 @@ recommends heartnano (337 KB, int8).
   voice on a 2 GB phone remains close to the edge.
 - A WAV export re-synthesizes the page. That is deliberate (it keeps playback memory bounded) but it
   costs one more inference pass.
+
+## V.6 Other candidates, verified and not integrated
+
+Sizes below were measured directly — Hub file listings, `Content-Length`, and the ONNX initializer
+dims read by `js/tts/custom.js` — not copied from model cards.
+
+| Candidate | What it actually is | Measured | Why it is not a voice in this app |
+| --- | --- | --- | --- |
+| **KittenTTS nano** (`KittenML/kitten-tts-nano-0.1`, Apache-2.0) | ONNX acoustic+vocoder, 8 voices in `voices.npz` | 23,847,845 B `.onnx` + 10,294 B `voices.npz`; **15,717,843 parameters**; 21.62 MB of initializers; opset 20; inputs `input_ids`, `style`, `speed`; outputs `waveform`, `duration` | Needs ONNX Runtime Web (~11 MB wasm) plus its text frontend and `voices.npz` parsing. That is a second inference stack for a 23 MB model, on top of a 337 KB voice that already speaks. The ONNX inspector recognises it and says so instead of faking a clone. |
+| **pocket-tts** (`kyutai-labs/pocket-tts`, MIT repo) | Python/PyTorch TTS with cloning; 1.9M/6.9M/18.2M English variants | Repo exists (10.4k stars); no ONNX voice pack in the sanoTTS format; third-party browser ports are separate Rust/wasm or ORT-web projects | Cloning is real but not browser-ready *here*: integrating it means shipping that separate runtime. The studio states this and keeps recorded samples for a future compatible engine rather than advertising a clone button. |
+| **mesm-tts** (`mesmertech/mesm-tts`) | — | `api.github.com/repos/mesmertech/mesm-tts` → **404**; GitHub search for “mesm tts” → **0 results** | Nothing verifiable to integrate. “Heart v2g” could not be found in any repository or model listing. Not claimed. |
+| **tiny-urdu-tts 4.5M** (`zafar205/tiny-urdu-tts-4.5-million-parameters`, Apache-2.0) | ONNX Urdu TTS, **Roman Urdu input**, 24 kHz, voices F2/M2 | `model.onnx` 21,420,254 B; `model.safetensors` 18,201,580 B; config `frontend: "tiny-urdu"`, `max_tokens: 512` | The app already ships a 443,402-parameter Urdu-script voice at 1.6 MB that speaks the OCR output directly. This one wants Roman Urdu and a different frontend for 13× the download, so it is documented as a candidate, not added as a second Urdu pipeline. |
+| **sanoTTS** (`Ampixa/sanoTTS`) | 28 voices, 15 languages, 0.5M–2.3M params | Runtime 3,831,930 B; heartnano 345,232 B / 294,279 params; heart 9,137,920 B / 2,272,145 params | **Integrated.** This is the engine behind the studio. |
+
+Live verification (`https://alexander-alex-roy.github.io/unfold/`, headless Chromium, 2 cores, no
+WebGPU): cold load → `crossOriginIsolated=true` after the service-worker reload; heartnano
+synthesized **79,616 samples at 24 kHz (3.32 s)** in **157 ms** of wasm (RTF 0.047) after a 2.36 s
+first install that fetched the 3.8 MB runtime and the 345,232 B voice; warm repeat **58,368 samples in
+75 ms**. Cache after the run: `unfold-tts` 3 files / 338 KB (meta + both blobs), shell 91 KB compressed.

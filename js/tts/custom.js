@@ -173,6 +173,7 @@ export async function validateVoicePack({ metaText, files, name, sourceUrl = '' 
     decBytes: dec?.length || 0,
     frontFloats: Number(meta.front_dims?.weight_floats) || 0,
     decFloats: Number(meta.dec_dims?.weight_floats) || 0,
+    params: Number(meta.params) || (Number(meta.front_dims?.weight_floats) || 0) + (Number(meta.dec_dims?.weight_floats) || 0) || null,
     frontMeta: Number(meta.front_dims?.meta_bytes) || 0,
     decMeta: Number(meta.dec_dims?.meta_bytes) || 0,
     module: meta.module || null,

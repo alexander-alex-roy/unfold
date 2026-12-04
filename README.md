@@ -176,3 +176,20 @@ which is faster than the reload trick because isolation is there on the first re
 Apache-2.0. Models: [ibm-granite/granite-docling-v2-500m](https://huggingface.co/ibm-granite/granite-docling-v2-500m),
 [granite-docling-258M](https://huggingface.co/ibm-granite/granite-docling-258M),
 [LiteParse / OCRia Nano](https://www.npmjs.com/package/@llamaindex/liteparse-wasm).
+
+## Low-end devices
+
+Unfold picks one of four tiers from several cheap signals — cores, `deviceMemory`, pointer
+coarseness, WASM SIMD and threads — never from a single API, and never from `deviceMemory` as an
+exact RAM figure. The tier sets the synthesis chunk, how much audio may be queued ahead of playback,
+and how many voices may be resident (one on phones, two on desktop). A manual override is in the
+studio, and it is remembered.
+
+On a 2-core machine with no WebGPU, the measured pipeline is: heartnano (337 KB, int8) at RTF 0.05,
+heart (9.1 MB, f32) at 0.16, the Piper f32 voices (amy, kristin, hfc) at 2.3 — slower than real time.
+The studio shows each voice's measured RTF on this device, so the honest answer is visible before a
+9 MB download rather than after it.
+
+`bench-tts.html` re-runs the benchmark and seven stress tests (repeat synthesis, voice switching,
+unload/reload, cancelling a download, worker crash, bad voice key, failed load) on your own hardware.
+The numbers behind `PERFORMANCE.md` come from that page.

@@ -434,7 +434,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
       version: meta.version || 'imported',
       format: 'sanoTTS/piperlite voice pack',
       architecture: meta.runtime === 'snt_nano' ? 'snt_nano' : 'piperlite',
-      params: check.descriptor.frontFloats + check.descriptor.decFloats || null,
+      params: check.descriptor.params || null,
       quantization: check.descriptor.precision,
       bytes: front.length + dec.length,
       languages: [check.descriptor.lang],
@@ -447,7 +447,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
         front: front.buffer,
         dec: dec.buffer,
         bytes: front.length + dec.length,
-        params: check.descriptor.frontFloats + check.descriptor.decFloats || null,
+        params: check.descriptor.params || null,
       }],
     };
     await saveCustomModel(model);
