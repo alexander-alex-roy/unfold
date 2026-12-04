@@ -702,7 +702,7 @@ el.rateSel.addEventListener('change', async () => {
   }
   setStatus(`Speaking rate ${rate}×.`);
 });
-el.pitchSel.addEventListener('change', async () => {
+el.pitchSel?.addEventListener('change', async () => {
   try { localStorage.setItem('unfold.pitch.v1', el.pitchSel.value); } catch {}
   const pitch = Number(el.pitchSel.value) || 1;
   const label = pitch < 1 ? 'deep' : pitch > 1 ? 'bright' : 'natural';
