@@ -1,4 +1,5 @@
 import { parseDocLang, toMarkdown, toHtml, toJson, stats, looksLikeDocLang } from './doclang.js';
+import { highlight, StreamView } from './highlight.js';
 import { Reader, scriptOf } from './speak.js';
 import {
   BrowserEngine, LiteparseEngine, UrduOcrEngine, EndpointEngine, SampleEngine,
@@ -49,6 +50,16 @@ const savedTheme = localStorage.getItem('dw.theme');
 if (savedTheme) document.documentElement.dataset.theme = savedTheme;
 else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
 
+/* Low-end devices get the same layout without the paint: no blur, no shadows,
+   no transitions. Decided once, before first paint, from the cheapest signals
+   the browser gives us (deviceMemory and cores are Chromium-only; saveData and
+   reduced-motion cover the rest). */
+const lowFx = (navigator.deviceMemory && navigator.deviceMemory <= 4)
+  || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
+  || navigator.connection?.saveData
+  || matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (lowFx) document.documentElement.classList.add('lowfx');
+
 el.theme.addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
@@ -65,7 +76,8 @@ function setStatus(text, kind = '') {
 }
 
 function setProgress(p) {
-  el.bar.style.width = Math.max(0, Math.min(1, p)) * 100 + '%';
+  const v = Math.max(0, Math.min(1, p));
+  el.bar.style.transform = `scaleX(${v})`;
 }
 
 function setBusy(on, label) {
@@ -109,6 +121,7 @@ function selectPage(i) {
   el.empty.hidden = true;
   el.pageBox.hidden = false;
   el.overlay.innerHTML = '';
+  hlIndex = null;
   renderPages();
   el.run.disabled = S.busy ? true : false;
   if (!S.result) setStatus(`Ready · ${p.w}×${p.h}`);
@@ -123,6 +136,7 @@ function removePage(i) {
     el.pageBox.hidden = true;
     el.empty.hidden = false;
     el.overlay.innerHTML = '';
+    hlIndex = null;
     el.run.disabled = true;
     setStatus('Pick a page to start.');
   } else selectPage(Math.min(i, S.pages.length - 1));
@@ -388,6 +402,7 @@ async function run() {
   S.result = null;
   S.parsed = null;
   el.overlay.innerHTML = '';
+  hlIndex = null;
   el.panes.preview.innerHTML = '';
   el.panes.markdown.textContent = '';
   el.panes.doclang.textContent = '';
@@ -402,15 +417,15 @@ async function run() {
   setStatus(cold ? 'First run: fetching the model once.' : 'Parsing…');
   loadStart = performance.now();
 
-  let streamed = '';
+  const view = new StreamView(el.panes.doclang);
+  view.reset();
   let lastPaint = 0;
   const paint = (chunk, tokens, tps) => {
-    streamed += chunk;
+    view.push(chunk);
     const now = performance.now();
     if (now - lastPaint > 90) {
       lastPaint = now;
-      el.panes.doclang.innerHTML = highlight(streamed);
-      el.panes.doclang.scrollTop = el.panes.doclang.scrollHeight;
+      if (view.flush()) el.panes.doclang.scrollTop = el.panes.doclang.scrollHeight;
     }
     if (tokens) {
       const elapsed = (now - loadStart) / 1000;
@@ -429,7 +444,7 @@ async function run() {
     });
     const text = res.text ?? res.doclang ?? '';
     const ms = res.ms ?? performance.now() - loadStart;
-    el.panes.doclang.innerHTML = highlight(text);
+    view.finish(text);
     applyResult(text, {
       ms,
       tokens: res.tokens,
@@ -518,13 +533,6 @@ el.voiceSel.addEventListener('change', () => { if (reader.playing) reader.stop()
 
 /* ── output ──────────────────────────────────────────────── */
 
-function highlight(text) {
-  const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return escaped
-    .replace(/&lt;(\/?)([a-zA-Z_][\w-]*)(&gt;)/g, '&lt;$1<span class="t">$2</span>$3')
-    .replace(/&lt;(loc_?\d+)(&gt;)/g, '&lt;<span class="l">$1</span>$2');
-}
-
 function applyResult(text, meta) {
   if (!text || !text.trim()) {
     setStatus('The model returned an empty page.', 'err');
@@ -532,7 +540,7 @@ function applyResult(text, meta) {
   }
   const ok = looksLikeDocLang(text);
   const parsed = parseDocLang(text);
-  S.result = { text, meta, markdown: toMarkdown(parsed.blocks) };
+  S.result = { text, meta, markdown: null, json: null };
   S.parsed = parsed;
 
   if (!ok) {
@@ -540,14 +548,8 @@ function applyResult(text, meta) {
   } else {
     el.panes.preview.innerHTML = toHtml(parsed.blocks);
   }
-  el.panes.markdown.textContent = S.result.markdown;
+  hlIndex = null;
   setupReader(parsed);
-  el.panes.json.textContent = toJson(parsed.blocks, {
-    engine: meta.engine,
-    page: meta.page,
-    ms: Math.round(meta.ms),
-    note: meta.note,
-  });
 
   const st = stats(parsed.blocks);
   el.stats.innerHTML = [
@@ -582,11 +584,33 @@ function renderOverlay(blocks) {
   });
   el.overlay.innerHTML = '';
   el.overlay.appendChild(frag);
+  hlIndex = null;
+}
+
+/* One index per render: hover used to run two querySelectorAll passes per
+   mouseover event, which on a 150-block page is thousands of selector matches
+   for a single sweep of the pointer. */
+let hlIndex = null;
+
+function hlTargets() {
+  if (hlIndex) return hlIndex;
+  const map = new Map();
+  const add = (node) => {
+    const id = node.dataset && node.dataset.el;
+    if (!id) return;
+    const list = map.get(id);
+    if (list) list.push(node);
+    else map.set(id, [node]);
+  };
+  for (const n of el.overlay.children) add(n);
+  for (const n of el.panes.preview.querySelectorAll('[data-el]')) add(n);
+  hlIndex = map;
+  return map;
 }
 
 function hl(id, on) {
-  $$(`.box[data-el="${id}"]`, el.overlay).forEach((b) => b.classList.toggle('hl', on));
-  $$(`[data-el="${id}"]`, el.panes.preview).forEach((b) => b.classList.toggle('hl', on));
+  const list = hlTargets().get(id);
+  if (list) for (const n of list) n.classList.toggle('hl', on);
 }
 
 el.overlay.addEventListener('mouseover', (e) => {
@@ -612,8 +636,34 @@ el.panes.preview.addEventListener('mouseout', (e) => {
   if (t) hl(t.dataset.el, false);
 });
 
+/* Markdown and JSON are derived views. Building them costs 2–4 ms on a dense
+   page and most runs never open either tab, so they are built on first use. */
+function ensureMarkdown() {
+  if (!S.result) return '';
+  if (S.result.markdown == null) S.result.markdown = toMarkdown(S.parsed.blocks);
+  return S.result.markdown;
+}
+
+function ensureJson() {
+  if (!S.result) return '';
+  if (S.result.json == null) {
+    const m = S.result.meta || {};
+    S.result.json = toJson(S.parsed.blocks, {
+      engine: m.engine, page: m.page, ms: Math.round(m.ms || 0), note: m.note,
+    });
+  }
+  return S.result.json;
+}
+
+function ensurePane(name) {
+  if (!S.result) return;
+  if (name === 'markdown') el.panes.markdown.textContent = ensureMarkdown();
+  else if (name === 'json') el.panes.json.textContent = ensureJson();
+}
+
 function setTab(name) {
   S.tab = name;
+  ensurePane(name);
   $$('button', el.tabs).forEach((b) => {
     const on = b.dataset.tab === name;
     b.classList.toggle('on', on);
@@ -629,8 +679,8 @@ el.tabs.addEventListener('click', (e) => {
 
 function currentText() {
   if (!S.result) return '';
-  if (S.tab === 'markdown' || S.tab === 'preview') return S.result.markdown;
-  if (S.tab === 'json') return el.panes.json.textContent;
+  if (S.tab === 'markdown' || S.tab === 'preview') return ensureMarkdown();
+  if (S.tab === 'json') return ensureJson();
   return S.result.text;
 }
 

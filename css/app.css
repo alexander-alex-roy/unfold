@@ -16,7 +16,7 @@
   --warn: #9a5b12;
   --warn-soft: #fbeed8;
   --danger: #a33a2c;
-  --shadow: 0 1px 2px rgba(40, 30, 20, .05), 0 12px 32px -12px rgba(40, 30, 20, .18);
+  --shadow: 0 1px 2px rgba(40, 30, 20, .05), 0 6px 16px -10px rgba(40, 30, 20, .16);
   --shadow-sm: 0 1px 2px rgba(40, 30, 20, .07);
   --r: 10px;
   --r-lg: 14px;
@@ -39,7 +39,7 @@
   --accent-soft: #14312c;
   --warn: #e0a45c;
   --warn-soft: #33261a;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 18px 40px -16px rgba(0, 0, 0, .6);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 20px -12px rgba(0, 0, 0, .55);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
 }
 
@@ -73,8 +73,7 @@ button { cursor: pointer; }
   gap: 12px;
   padding: 0 14px 0 16px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--paper) 88%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--paper);
   position: relative;
   z-index: 20;
 }
@@ -257,7 +256,7 @@ kbd {
 
 .runbar-meta { min-width: 0; }
 .bar { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
-.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
+.bar i { display: block; height: 100%; width: 100%; transform: scaleX(0); transform-origin: 0 50%; background: var(--accent); transition: transform .25s ease; }
 .status { margin: 5px 0 0; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ── stage ───────────────────────────────────────────────── */
@@ -285,13 +284,12 @@ kbd {
   background-size: 18px 18px;
 }
 
-.page { position: relative; width: min(100%, 760px); box-shadow: var(--shadow); background: #fff; border-radius: 2px; transition: width .15s ease; }
+.page { position: relative; width: min(100%, 760px); box-shadow: 0 1px 3px rgba(40, 30, 20, .12); background: #fff; border-radius: 2px; }
 .page img { display: block; width: 100%; height: auto; border-radius: 2px; }
 .overlay { position: absolute; inset: 0; }
 .overlay .box {
   position: absolute; border: 1px solid rgba(13, 114, 99, .55);
   border-radius: 2px; background: rgba(13, 114, 99, .06);
-  transition: background .12s, border-color .12s, box-shadow .12s;
 }
 .overlay .box::after {
   content: attr(data-n);
@@ -303,7 +301,7 @@ kbd {
 .overlay .box[data-kind="table"] { border-color: color-mix(in srgb, #b45309 60%, transparent); background: color-mix(in srgb, #b45309 6%, transparent); }
 .overlay .box[data-kind="formula"] { border-color: color-mix(in srgb, #7c3aed 55%, transparent); background: color-mix(in srgb, #7c3aed 6%, transparent); }
 .overlay .box[data-kind="picture"] { border-color: color-mix(in srgb, #0369a1 55%, transparent); background: color-mix(in srgb, #0369a1 6%, transparent); }
-.overlay .box.hl { background: rgba(13, 114, 99, .18); border-color: #0d7263; box-shadow: 0 0 0 1px #0d7263; z-index: 2; }
+.overlay .box.hl { background: rgba(13, 114, 99, .18); border-color: #0d7263; outline: 1px solid #0d7263; outline-offset: -1px; z-index: 2; }
 .overlay .box.hl::after { opacity: 1; }
 .stage.plain .overlay { display: none; }
 
@@ -368,8 +366,10 @@ kbd {
 
 /* rendered document */
 .doc { font-size: 13px; line-height: 1.62; color: var(--ink); }
-.doc [data-el] { border-radius: 3px; transition: background .12s, box-shadow .12s; }
-.doc [data-el].hl { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+/* a 40-page parse is thousands of nodes; only the visible ones need boxes */
+.doc > * { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+.doc [data-el] { border-radius: 3px; }
+.doc [data-el].hl { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 1px; }
 .doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6 { font-family: var(--serif); font-weight: 600; line-height: 1.2; letter-spacing: -.01em; margin: 1.1em 0 .45em; }
 .doc h1 { font-size: 22px; } .doc h2 { font-size: 17px; } .doc h3 { font-size: 14.5px; }
 .doc h4, .doc h5, .doc h6 { font-size: 13px; font-family: var(--sans); }
@@ -403,7 +403,7 @@ kbd {
   padding: 0; width: min(560px, calc(100vw - 32px));
   background: var(--surface); color: var(--ink); box-shadow: var(--shadow);
 }
-.sheet::backdrop { background: rgba(20, 16, 12, .42); backdrop-filter: blur(2px); }
+.sheet::backdrop { background: rgba(20, 16, 12, .52); }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 8px; }
 .sheet-head h2 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: 19px; }
 .compare { width: calc(100% - 32px); margin: 6px 16px 0; border-collapse: collapse; font-size: 11.5px; }
@@ -460,6 +460,17 @@ kbd {
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}
+
+/* Low-end devices: same layout, none of the paint. Set on <html> before first
+   paint when deviceMemory <= 4 GB, <= 4 cores, Save-Data, or reduced motion. */
+.lowfx { --shadow: none; --shadow-sm: none; }
+.lowfx *, .lowfx *::before, .lowfx *::after {
+  animation-duration: .001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .001ms !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
 }
 
 /* scrollbars */

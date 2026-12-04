@@ -115,9 +115,17 @@ function toDocLang(page) {
 
 /* ── run ─────────────────────────────────────────────────── */
 
+async function toPngBytes(bitmap) {
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0);
+  bitmap.close?.();
+  const blob = await canvas.convertToBlob({ type: 'image/png' });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 async function run(msg) {
   await load();
-  const bytes = new Uint8Array(msg.bytes);
+  const bytes = msg.bitmap ? await toPngBytes(msg.bitmap) : new Uint8Array(msg.bytes);
   const t0 = performance.now();
   const res = await parser.parse(bytes);
   const page = res.pages[0];

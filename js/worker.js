@@ -6,6 +6,7 @@ const DEFAULT_MODEL = 'onnx-community/granite-docling-258M-ONNX';
 
 let tf = null;
 let processor = null;
+let processorKey = '';
 let model = null;
 let loadedKey = '';
 
@@ -57,7 +58,12 @@ async function load(cfg, report) {
   };
 
   const tProc = performance.now();
-  processor = await tf.AutoProcessor.from_pretrained(modelId, { progress_callback: onProgress });
+  // The processor is small and stateless; keep it across model reloads (quant or
+  // device change) instead of re-reading its config and tokenizer from cache.
+  if (!processor || processorKey !== modelId) {
+    processor = await tf.AutoProcessor.from_pretrained(modelId, { progress_callback: onProgress });
+    processorKey = modelId;
+  }
   const tProcEnd = performance.now();
   model = await tf.AutoModelForVision2Seq.from_pretrained(modelId, {
     dtype: dtypeFor(quant, device),
@@ -95,40 +101,53 @@ self.onmessage = async (e) => {
       if (!model) await load(cfg, report);
       const tPre = performance.now();
       const image = toRaw(msg.bitmap);
+      msg.bitmap.close?.();
       const messages = [{ role: 'user', content: [{ type: 'image' }, { type: 'text', text: msg.prompt }] }];
       const text = processor.apply_chat_template(messages, { add_generation_prompt: true });
       const inputs = await processor(text, [image], { do_image_splitting: msg.split !== false });
       const preMs = performance.now() - tPre;
       const visionTokens = inputs.pixel_values?.dims?.[1] || 1;
+      const promptLen = inputs.input_ids.dims.at(-1);
 
       const t0 = performance.now();
       let tokens = 0;
       let emitted = 0;
       let tFirst = 0;
       let last = 0;
-      const out = await model.generate({
-        ...inputs,
-        max_new_tokens: msg.maxTokens || 3072,
-        do_sample: false,
-        callback_function: (beams) => {
-          tokens++;
-          if (!tFirst) tFirst = performance.now();
-          const now = performance.now();
-          if (now - last > 120) {
-            last = now;
-            const ids = beams[0].output_token_ids;
-            if (ids.length > emitted) {
-              const piece = processor.tokenizer.decode(ids.slice(emitted), { skip_special_tokens: false });
-              emitted = ids.length;
-              report({ type: 'delta', text: piece, tokens, tps: tokens / ((now - t0) / 1000) });
+      // The prefill tensors (pixel_values is ~13–17 tiles) and the output tensor
+      // are the two large allocations per page. Release both explicitly: in WASM
+      // the heap does not shrink, so holding them across pages is how a long
+      // session ends up out of memory. The KV cache lives inside generate() and
+      // dies with the call.
+      let out;
+      try {
+        out = await model.generate({
+          ...inputs,
+          max_new_tokens: msg.maxTokens || 3072,
+          do_sample: false,
+          callback_function: (beams) => {
+            tokens++;
+            if (!tFirst) tFirst = performance.now();
+            const now = performance.now();
+            if (now - last > 120) {
+              last = now;
+              const ids = beams[0].output_token_ids;
+              if (ids.length > emitted) {
+                const piece = processor.tokenizer.decode(ids.slice(emitted), { skip_special_tokens: false });
+                emitted = ids.length;
+                report({ type: 'delta', text: piece, tokens, tps: tokens / ((now - t0) / 1000) });
+              }
             }
-          }
-        },
-      });
+          },
+        });
+      } finally {
+        for (const t of Object.values(inputs)) { try { t?.dispose?.(); } catch {} }
+      }
       const total = performance.now() - t0;
-      const promptLen = inputs.input_ids.dims.at(-1);
       const n = out.dims[1] - promptLen;
-      const result = processor.batch_decode(out.slice(null, [promptLen, null]), { skip_special_tokens: false })[0];
+      const answer = out.slice(null, [promptLen, null]);
+      const result = processor.batch_decode(answer, { skip_special_tokens: false })[0];
+      try { answer.dispose?.(); out.dispose?.(); } catch {}
       report({
         type: 'done', text: result, tokens: n, ms: total,
         ttft: tFirst ? tFirst - t0 : null, preMs, visionTokens,

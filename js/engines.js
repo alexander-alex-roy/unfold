@@ -85,13 +85,21 @@ export async function pageBitmap(page, maxSide = 1500) {
   if (scale === 1) return bmp;
   const w = Math.round(bmp.width * scale);
   const h = Math.round(bmp.height * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bmp, 0, 0, w, h);
-  bmp.close?.();
-  return await createImageBitmap(canvas);
+  // Resize during decode: the browser scales in its image pipeline instead of
+  // asking us to allocate a canvas, draw and read back on the main thread.
+  try {
+    const small = await createImageBitmap(bmp, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+    bmp.close?.();
+    return small;
+  } catch {
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    return await createImageBitmap(canvas);
+  }
 }
 
 export async function pageDataUrl(page, maxSide = 1500) {
@@ -257,10 +265,13 @@ export class LiteparseEngine {
 
   async run(page) {
     await this.load();
-    const bytes = await pagePng(page);
+    // Hand the bitmap over and let the worker encode it: a 2000 px PNG takes
+    // 60–120 ms to compress, and doing it here would block the main thread
+    // before the parse even starts.
+    const bitmap = await pageBitmap(page, 2000);
     return new Promise((resolve, reject) => {
       this.job = { resolve, reject };
-      this.worker.postMessage({ type: 'run', bytes }, [bytes]);
+      this.worker.postMessage({ type: 'run', bitmap }, [bitmap]);
     });
   }
 
