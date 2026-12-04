@@ -3,11 +3,18 @@
         crossOriginIsolated and SharedArrayBuffer exists (WASM threads);
      2. cache the app shell so the demo works offline.
    Static hosts like GitHub Pages cannot set headers, so this is the only way
-   to keep multi-threaded inference there. Model weights are not cached here —
-   transformers.js keeps them in its own cache and the app manages them. */
+   to keep multi-threaded inference there.
 
-const SHELL = 'unfold-v1';
-const ASSETS = [
+   What is precached is deliberately small: the HTML, CSS and the JavaScript
+   module graph — 150 KB or so. Model weights and the 5 MB of TTS/OCR
+   runtimes are NOT fetched at install. A visitor who only wants OCR should
+   not pay for the Urdu voice, and a phone on a data plan should not be made
+   to download five megabytes before the first paint. Those files are cached
+   the first time something actually asks for them (the fetch handler below),
+   and transformers.js/our own voice cache keep weights in their own buckets. */
+
+const SHELL = 'unfold-v3';
+const SHELL_ASSETS = [
   './',
   './index.html',
   './css/app.css',
@@ -20,19 +27,22 @@ const ASSETS = [
   './js/speak.js',
   './js/tts-urdu.js',
   './js/tts-worker.js',
-  './tts/espeak-ur.js',
-  './tts/espeak-ur.wasm',
-  './tts/nano.js',
-  './tts/nano.wasm',
-  './tts/phones.json',
-  './samples/index.json',
-  './samples/report.png',
-  './samples/report.doclang',
-  './samples/page1.png',
-  './samples/urdu.png',
+  './js/sanotts-worker.js',
+  './js/studio.js',
+  './js/tts/catalog.js',
+  './js/tts/store.js',
+  './js/tts/models.js',
+  './js/tts/engine.js',
+  './js/tts/custom.js',
+  './js/tts/bench.js',
+  './js/tts/perf.js',
   './manifest.webmanifest',
   './assets/icon.svg',
 ];
+
+/* Buckets this worker must never delete: transformers.js keeps its own, and
+   the voice studio keeps downloaded weights in `unfold-tts`. */
+const KEEP = new Set([SHELL, 'transformers-cache', 'unfold-tts']);
 
 const isolated = (res) => {
   // opaque and redirected responses cannot be re-wrapped with new headers
@@ -47,7 +57,7 @@ const isolated = (res) => {
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(SHELL)
-      .then((c) => c.addAll(ASSETS))
+      .then((c) => c.addAll(SHELL_ASSETS))
       .catch(() => {})            // a missing asset must not block activation
       .then(() => self.skipWaiting()),
   );
@@ -57,7 +67,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((k) => k !== SHELL && k !== 'transformers-cache').map((k) => caches.delete(k)),
+        keys.filter((k) => !KEEP.has(k)).map((k) => caches.delete(k)),
       ))
       .then(() => self.clients.claim()),
   );
@@ -73,6 +83,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   // a cache-only request cannot be satisfied by a network-first path
   if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
+  // Range requests (resumable voice downloads) must reach the server.
+  if (req.headers.has('range')) return;
 
   if (req.mode === 'navigate') {
     e.respondWith(
@@ -87,18 +99,32 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  // Code is network-first: a deploy lands on the next load, not the one after.
+  // Weights and samples are cache-first: they never change under a URL, and a
+  // phone on one bar should not re-download a 9 MB voice to say it is current.
+  const code = /\.(?:js|mjs|css|html|webmanifest)$/.test(url.pathname) || url.pathname === '/';
+  const store = (res) => {
+    if (res.ok && res.type === 'basic') {
+      caches.open(SHELL).then((c) => c.put(req, res.clone())).catch(() => {});
+    }
+    return res;
+  };
+
+  if (code) {
+    e.respondWith(
+      fetch(req)
+        .then((res) => isolated(store(res)))
+        .catch(() => caches.match(req).then((hit) => hit ? isolated(hit) : Response.error())),
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(req).then((hit) => {
-      const net = fetch(req)
-        .then((res) => {
-          if (res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(SHELL).then((c) => c.put(req, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => hit || Response.error());
-      return hit ? isolated(hit) : net.then(isolated);
+      if (hit) return isolated(hit);
+      return fetch(req)
+        .then((res) => (url.pathname.endsWith('.png') ? res : isolated(store(res))))
+        .catch(() => Response.error());
     }),
   );
 });

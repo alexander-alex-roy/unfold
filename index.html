@@ -212,17 +212,17 @@
         <p class="lede">Headings, paragraphs, tables, formulas and reading order — recovered from a single page image, returned as DocLang, Markdown, HTML or JSON, and read back to you in English or Urdu.</p>
         <div class="samples" id="samples">
           <button class="sample-card" data-sample="report" type="button">
-            <span class="sample-thumb" id="thumbReport"></span>
+            <img class="sample-thumb" id="thumbReport" alt="" width="132" height="165" decoding="async" loading="lazy">
             <span class="sample-name">Quarterly report</span>
             <span class="sample-desc">tables · headings · footnotes</span>
           </button>
           <button class="sample-card" data-page="paper" type="button">
-            <span class="sample-thumb" id="thumbPaper"></span>
+            <img class="sample-thumb" id="thumbPaper" alt="" width="132" height="165" decoding="async" loading="lazy">
             <span class="sample-name">Research paper</span>
             <span class="sample-desc">two columns · formulas</span>
           </button>
           <button class="sample-card" data-page="urdu" type="button">
-            <span class="sample-thumb" id="thumbUrdu"></span>
+            <img class="sample-thumb" id="thumbUrdu" alt="" width="132" height="165" decoding="async" loading="lazy">
             <span class="sample-name">Urdu page</span>
             <span class="sample-desc">Nastaliq · right to left</span>
           </button>
@@ -259,13 +259,25 @@
     <div class="listen" id="listenBar" hidden>
       <button class="listen-play" id="playBtn" type="button" aria-label="Read this page aloud">
         <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true" hidden><rect x="7" y="5.5" width="3.6" height="13" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.4" y="5.5" width="3.6" height="13" rx="1.2" fill="currentColor" stroke="none"/></svg>
         <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true" hidden><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
       </button>
-      <select class="select listen-voice" id="voiceSel" aria-label="Voice">
-        <option value="auto">Auto voice</option>
-        <option value="urdu">Urdu · Nano 443K</option>
-        <option value="system">System voice</option>
-      </select>
+      <button class="icon-btn sm listen-stop" id="stopBtn" type="button" title="Stop" aria-label="Stop" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="icon-btn sm" id="prevBtn" type="button" title="Previous sentence" aria-label="Previous sentence" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 6v12M15 12 7 6v12z"/></svg>
+      </button>
+      <button class="icon-btn sm" id="nextBtn" type="button" title="Next sentence" aria-label="Next sentence" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12M9 12l8-6v12z"/></svg>
+      </button>
+      <select class="select listen-model" id="modelSel" aria-label="Voice model"></select>
+      <select class="select listen-lang" id="langSel" aria-label="Language"></select>
+      <select class="select listen-voice" id="voiceSel" aria-label="Voice"></select>
+      <button class="chip" id="wavBtn" type="button" title="Synthesize the whole page to one WAV file" hidden>WAV</button>
+      <button class="icon-btn sm" id="studioBtn" type="button" title="Voice studio — models, voices, custom packs, benchmarks" aria-label="Voice studio">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9m4 0h3M4 16h4m4 0h8"/><circle cx="15" cy="8" r="2.2"/><circle cx="10" cy="16" r="2.2"/></svg>
+      </button>
       <span class="listen-meta" id="listenMeta">Read aloud</span>
     </div>
 
@@ -289,6 +301,28 @@
     </div>
   </aside>
 </main>
+
+
+<!-- voice studio: models, voices, custom packs, benchmarks -->
+<dialog class="sheet wide" id="voiceSheet">
+  <div class="sheet-head">
+    <h2>Voice studio</h2>
+    <div class="seg" id="studioTabs" role="tablist" aria-label="Voice studio section">
+      <button role="tab" data-studio="models" class="on">Models</button>
+      <button role="tab" data-studio="voices">Voices</button>
+      <button role="tab" data-studio="custom">Custom</button>
+      <button role="tab" data-studio="bench">Bench</button>
+    </div>
+    <button class="icon-btn sm" id="studioClose" type="button" aria-label="Close">✕</button>
+  </div>
+  <div class="studio-body">
+    <section class="studio-pane" id="studio-models" role="tabpanel"></section>
+    <section class="studio-pane" id="studio-voices" role="tabpanel" hidden></section>
+    <section class="studio-pane" id="studio-custom" role="tabpanel" hidden></section>
+    <section class="studio-pane" id="studio-bench" role="tabpanel" hidden></section>
+  </div>
+  <p class="sheet-note" id="studioNote">Weights are downloaded once, kept in the browser cache, and reused offline. Nothing is uploaded.</p>
+</dialog>
 
 <!-- engine comparison sheet -->
 <dialog class="sheet" id="engineSheet">

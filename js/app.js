@@ -1,6 +1,7 @@
 import { parseDocLang, toMarkdown, toHtml, toJson, stats, looksLikeDocLang } from './doclang.js';
 import { highlight, StreamView } from './highlight.js';
 import { Reader, scriptOf } from './speak.js';
+import { createStudio } from './studio.js';
 import {
   BrowserEngine, LiteparseEngine, UrduOcrEngine, EndpointEngine, SampleEngine,
   detectDevice, recommendQuant, cacheInfo, clearCache, askPersistence,
@@ -31,7 +32,10 @@ const el = {
   engines: $('#engines'), browserOpts: $('#browserOpts'), endpointOpts: $('#endpointOpts'), sampleOpts: $('#sampleOpts'),
   quant: $('#quantSelect'), deviceNote: $('#deviceNote'),
   scriptOpts: $('#scriptOpts'), scriptSelect: $('#scriptSelect'),
-  listenBar: $('#listenBar'), playBtn: $('#playBtn'), voiceSel: $('#voiceSel'), listenMeta: $('#listenMeta'),
+  listenBar: $('#listenBar'), playBtn: $('#playBtn'), stopBtn: $('#stopBtn'),
+  prevBtn: $('#prevBtn'), nextBtn: $('#nextBtn'), wavBtn: $('#wavBtn'),
+  modelSel: $('#modelSel'), langSel: $('#langSel'), voiceSel: $('#voiceSel'),
+  studioBtn: $('#studioBtn'), listenMeta: $('#listenMeta'),
   endpointUrl: $('#endpointUrl'), endpointModel: $('#endpointModel'), endpointKey: $('#endpointKey'),
   tasks: $('#tasks'), promptBlock: $('#promptBlock'), promptNote: $('#promptNote'), promptHint: $('#promptHint'),
   run: $('#runBtn'), runLabel: $('#runLabel'), status: $('#status'), bar: $('#progressBar i'),
@@ -477,6 +481,7 @@ document.addEventListener('keydown', (e) => {
 
 const reader = new Reader();
 let readText = '';
+let studio = null;
 
 function blockText(b) {
   if (b.kind === 'table') return (b.rows || []).map((r) => r.map((c) => c.text || '').join(' ')).join('. ');
@@ -492,44 +497,115 @@ function docText(parsed) {
     .replace(/[ \t]+/g, ' ');
 }
 
-function setupReader(parsed) {
+function setPlayIcon(mode) {
+  const busy = mode === 'loading';
+  el.playBtn.classList.toggle('busy', busy);
+  el.playBtn.querySelector('.i-play').hidden = mode === 'playing';
+  el.playBtn.querySelector('.i-pause').hidden = mode !== 'playing';
+  el.playBtn.querySelector('.i-stop').hidden = mode !== 'paused' && !busy;
+  el.stopBtn.hidden = mode !== 'playing' && mode !== 'paused' && !busy;
+  const nav = mode === 'playing' || mode === 'paused';
+  el.prevBtn.hidden = !nav;
+  el.nextBtn.hidden = !nav;
+  el.playBtn.setAttribute('aria-label', mode === 'playing' ? 'Pause' : mode === 'paused' ? 'Resume' : 'Read this page aloud');
+}
+
+async function setupReader(parsed) {
   readText = docText(parsed);
   const enough = readText.replace(/\s/g, '').length > 24;
   el.listenBar.hidden = !enough;
   if (!enough) return;
   const script = scriptOf(readText);
-  el.voiceSel.value = 'auto';
   el.listenMeta.textContent = script === 'arabic'
-    ? 'Urdu detected · 443K voice, ~1.8 MB once'
+    ? 'Urdu detected · 443K voice, 1.6 MB, offline'
     : 'Read this page aloud';
+  if (!studio) return;
+  try {
+    const pick = await reader.autoVoice(readText);
+    studio.select(pick);
+  } catch { /* the system voice is always there as a fallback */ }
 }
 
 reader.onState = (st) => {
-  el.playBtn.querySelector('.i-play').hidden = st.playing;
-  el.playBtn.querySelector('.i-stop').hidden = !st.playing;
-  el.playBtn.classList.toggle('busy', !!st.playing && st.stage === 'loading');
-  if (st.stage === 'loading') el.listenMeta.textContent = 'Loading the Urdu voice…';
+  if (st.stage === 'loading') setPlayIcon('loading');
+  else if (st.playing) setPlayIcon('playing');
+  else if (st.paused) setPlayIcon('paused');
+  else setPlayIcon('idle');
+
+  if (st.stage === 'loading') el.listenMeta.textContent = 'Loading the voice…';
+  else if (st.warning) el.listenMeta.textContent = st.warning;
   else if (st.error) el.listenMeta.textContent = `Speech failed: ${st.error}`;
   else if (st.system) el.listenMeta.innerHTML = `System voice · <b>${st.voice}</b>`;
-  else if (st.seconds) {
+  else if (st.ttfa !== undefined && st.playing) {
+    el.wavBtn.hidden = false;
     el.listenMeta.innerHTML =
-      `<b>${st.seconds.toFixed(1)} s</b> of audio in <b>${(st.ms / 1000).toFixed(2)} s</b>` +
-      ` · ${(1 / st.rtf).toFixed(0)}× real time · <a href="${st.download}" download="page.wav">WAV</a>`;
+      `<b>${Math.round(st.ttfa)} ms</b> to first audio · ` +
+      `${st.rtf ? (1 / st.rtf).toFixed(0) + '× real time' : 'streaming'} · ` +
+      `sentence ${(st.sentence || 0) + 1}/${st.sentences || '?'}`;
+  } else if (st.done && st.ms) {
+    el.listenMeta.innerHTML = `Finished in <b>${(st.ms / 1000).toFixed(1)} s</b> · ${el.wavBtn.hidden ? '' : '<a href="#" data-wav>download WAV</a>'}`;
   } else if (st.done) el.listenMeta.textContent = 'Finished.';
 };
 
 el.playBtn.addEventListener('click', async () => {
-  if (reader.playing) { reader.stop(); return; }
+  if (reader.playing) { reader.pause(); return; }
+  if (reader.paused) { reader.resume(); return; }
   if (!readText) return;
+  if (S.busy) {
+    // A 258M OCR pass and a voice stack at the same time is how a phone runs
+    // out of memory. One heavy job at a time; the reader is told why.
+    setStatus('Parsing is running — wait for it to finish, then read aloud.');
+    return;
+  }
   try {
-    await reader.speak(readText, { prefer: el.voiceSel.value });
+    const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heartnano' };
+    await reader.speak(readText, { model, voice });
   } catch (err) {
     el.listenMeta.textContent = err.message || 'Speech failed.';
     reader.onState({ playing: false });
   }
 });
 
-el.voiceSel.addEventListener('change', () => { if (reader.playing) reader.stop(); });
+el.stopBtn.addEventListener('click', () => reader.stop());
+el.prevBtn.addEventListener('click', () => reader.prev());
+el.nextBtn.addEventListener('click', () => reader.next());
+
+async function downloadWav() {
+  if (!readText) return;
+  const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heartnano' };
+  el.listenMeta.textContent = 'Synthesizing the whole page to WAV…';
+  try {
+    const blob = await reader.wavBlob(readText, { model, voice });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'page.wav';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    el.listenMeta.textContent = `WAV ready · ${(blob.size / 1048576).toFixed(1)} MB`;
+  } catch (err) {
+    el.listenMeta.textContent = err.message || 'WAV export failed.';
+  }
+}
+el.wavBtn.addEventListener('click', downloadWav);
+el.listenMeta.addEventListener('click', (e) => {
+  if (e.target.closest('[data-wav]')) { e.preventDefault(); downloadWav(); }
+});
+el.studioBtn.addEventListener('click', () => studio?.open());
+
+studio = createStudio({
+  reader,
+  getText: () => readText,
+  setStatus,
+  onVoiceChanged: () => { if (reader.playing) reader.stop(); },
+});
+
+/* A small handle for the benchmark pages, the stress tests and the console.
+   It exposes the same objects the UI uses — no second code path. */
+window.unfold = { reader, studio, run, get text() { return readText; } };
+studio.load().then(() => studio.populateSelects()).catch((err) => {
+  console.warn('voice studio:', err);
+});
+setPlayIcon('idle');
 
 /* ── output ──────────────────────────────────────────────── */
 
@@ -750,11 +826,18 @@ nav.addEventListener('click', (e) => {
   if (b) mobileTab(b.dataset.tab);
 });
 
-/* ── boot ────────────────────────────────────────────────── */
-
-$('#thumbReport').style.backgroundImage = "url('samples/report.png')";
-$('#thumbPaper').style.backgroundImage = "url('samples/page1.png')";
-$('#thumbUrdu').style.backgroundImage = "url('samples/urdu.png')";
+/* Thumbnails are 27 KB of JPEG, not 784 KB of PNG, and they are attached
+   after the page is usable — the empty screen paints without waiting on them. */
+const thumbs = [
+  ['#thumbReport', 'samples/thumbs/report.jpg'],
+  ['#thumbPaper', 'samples/thumbs/page1.jpg'],
+  ['#thumbUrdu', 'samples/thumbs/urdu.jpg'],
+];
+const attachThumbs = () => {
+  for (const [sel, src] of thumbs) { const n = $(sel); if (n && !n.src) n.src = src; }
+};
+if ('requestIdleCallback' in window) requestIdleCallback(attachThumbs, { timeout: 1200 });
+else setTimeout(attachThumbs, 200);
 el.quant.value = 'auto';
 setEngine('liteparse');
 initDevice();

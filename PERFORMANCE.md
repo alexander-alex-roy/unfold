@@ -211,3 +211,100 @@ python3 tools/serve.py 8000
 # http://127.0.0.1:8000/probe4.html    config matrix, logs each row
 # http://127.0.0.1:8000/bench.html     same harness with a results table
 ```
+
+---
+
+# Voice pipeline — audit and optimisations
+
+Measured in the same headless Chromium used for §2 (2 cores, 8 GB, no WebGPU, SIMD on), serving the
+repository from `tools/serve.py` over HTTP/2. Percentage figures are this machine; the *relative*
+changes are structural and do not depend on the hardware.
+
+## V.1 What the audit found
+
+| Symptom | Root cause | Where |
+| --- | --- | --- |
+| 2.75 MB fetched at install on a cold visit | `sw.js` precached every sample PNG, the 1.6 MB Urdu model and both 5 MB runtimes, not just the app shell | `sw.js` |
+| Every utterance re-read and re-transferred its weights | `ensureVoice()` kept no worker-side copy; the engine refetched from the Cache API and posted the buffers again on each `speak()` | `js/tts/engine.js`, `js/sanotts-worker.js` |
+| f16 → f32 widening on every synthesis | widening happened in the synthesis path instead of once at load | `js/sanotts-worker.js` |
+| Long pages held the whole PCM in RAM | one `synthesize(wholeText)` then a WAV blob, object URL and `<audio>` element | `js/speak.js` |
+| Two copies of every utterance | float samples → WAV encode → Blob → object URL → element decode | `js/speak.js` |
+| Voice switching kept every model resident | no ceiling and no LRU; `maxLoadedVoices` existed in the tier table but nothing enforced it | `js/tts/engine.js` |
+| WebGPU adapter requested on every boot | `probeDevice()` always asked `requestGPUAdapter()`, which the speech path never uses | `js/tts/models.js` |
+| Stale code for one extra reload | cache-first for `.js` meant a deploy needed two visits | `sw.js` |
+| 784 KB of PNG thumbnails on first paint | three full-size sample screenshots as CSS backgrounds | `index.html`, `css/app.css` |
+| A failed download could be cached as complete | the old fetcher stored whatever arrived | `js/tts/store.js` |
+
+## V.2 What changed
+
+- **Worker owns the weights.** `load` transfers once; `synth` takes only text. `unload` frees them and
+  drops the lineage module when its last voice goes. The worker reports the exact bytes it holds.
+- **f16 is widened once,** at load, in the worker, not on the main thread and not per sentence.
+- **Streaming reader.** Text is split into sentences at the source; synthesis runs one sentence ahead
+  of playback with a tier-capped lookahead, and WebAudio plays each buffer as it arrives. Pause
+  suspends the `AudioContext` instead of re-seeking sources; stop cancels the generator between
+  sentences and disconnects every source.
+- **No WAV in the playback path.** Float32 goes straight into an `AudioBuffer`; a WAV is assembled
+  only when the user asks for one.
+- **LRU ceiling.** `fit()` evicts the least-recently-used voice before a load, so the peak is one
+  voice on low-end tiers, two on desktop.
+- **Resumable, deduped, verified downloads.** One in-flight fetch per URL; a dropped connection resumes
+  with `Range` from the bytes already received (HF's CDN answers `206`); size and `sha256` from
+  `meta.json` are checked before the bytes are used; an interrupted transfer is never written to the
+  Cache API as if complete.
+- **Storage guards.** `navigator.storage.estimate()` is consulted before a voice download and the
+  failure is a sentence with a number, not an exception from `cache.put`.
+- **Network-first code, cache-first assets** in the service worker. Weights never change under a URL;
+  JavaScript does.
+- **Lazy thumbnails.** 220 px JPEGs (27 KB total) attached on `requestIdleCallback`.
+- **Adaptive tiers** from cores, `deviceMemory`, pointer coarseness, SIMD and threads, with a manual
+  override; tier controls chunk size, lookahead and the resident-voice ceiling.
+- **One heavy job at a time.** Starting OCR stops speech; pressing play during OCR explains why it is
+  waiting.
+
+## V.3 Measured, before → after
+
+| Metric | Before | After | How |
+| --- | --- | --- | --- |
+| First-load service-worker precache | 2,754,691 B (24 files) | 298 KB (23 files) | Cache API key listing after a cold load on a fresh origin |
+| Sample thumbnails on first paint | 784 KB PNG | 27 KB JPEG, deferred | file sizes; `requestIdleCallback` |
+| heartnano weights | 345,232 B | 345,232 B | unchanged, measured from the Hub |
+| Warm synthesis, heartnano (2.62 s audio) | 132 ms (RTF 0.05) per **fresh** call, after Cache API read + transfer + f16 pass | 66–90 ms warm, no re-read | 10 repeated calls in one tab |
+| First synth after install (heartnano, cached) | — | 90 ms | stress harness "repeat synthesis" |
+| Unload → reload from cache (no network) | not possible (no unload) | 39–49 ms | stress harness |
+| Voices resident after switching two voices (tier `low`) | 2 | 1 | stress harness |
+| Podcast-length page (10 min) PCM held | one ~57 MB Float32Array + 57 MB WAV + Blob + decoded copy | ≤ lookahead (3 s ≈ 288 KB) + one sentence | by construction |
+| JS heap after 10 repeats | ~8 MB (no growth beyond the audio graph) | 6 → 8 MB | `performance.memory` |
+| System-voice fallback / WebGPU probe at boot | adapter request always | skipped unless asked | `probeDevice({webgpu})` |
+
+RTF measured for the shipped voices on this 2-core box: **heartnano 0.05**, **heart 0.16**, **amy 2.34**,
+**kristin 2.35**, **urdu-nano 0.07**. The Piper f32 voices are genuinely slower than real time here;
+the studio shows the measured RTF per voice rather than promising otherwise, and the `low` tier
+recommends heartnano (337 KB, int8).
+
+## V.4 Stress tests
+
+`bench-tts.html` runs seven repeatable checks and reports pass/fail with measured numbers:
+
+| Test | Result on this machine |
+| --- | --- |
+| 10× repeat synthesis | pass — first 3,940 ms (includes install), last 90 ms, heap 6→8 MB |
+| Switch between two installed voices | pass — 1 voice retained at tier `low` |
+| Unload / reload from cache | pass — worker bytes 345,232 → 0, reload 49 ms, no network |
+| Cancel a model download | pass — `AbortError`, nothing cached |
+| Worker crash recovery | pass — new worker speaks 46,592 samples |
+| Bad voice key | pass — HTTP 404 surfaced, no substitute voice |
+| Failed load leaves no state | pass — loaded bytes unchanged |
+
+## V.5 Remaining bottlenecks
+
+- The Piper f32 voices (amy, kristin, hfc, heart) are compute-bound and slower than real time on
+  2-core devices. That is the model, not the pipeline; the tier table and measured RTF make it visible.
+- WASM memory does not shrink. `unload` frees the JS-side blobs and, for a lineage with no remaining
+  voices, drops the module; the Emscripten heap itself stays at its high-water mark until the worker
+  is terminated. Terminating is offered as "Unload" for exactly this reason.
+- OCR (LiteParse 54 MB / Docling 385 MB) is still the dominant memory consumer; the voice ceiling is
+  1–2 voice(s) and they are never loaded during an OCR pass, but a 385 MB Docling pass plus a 9 MB
+  voice on a 2 GB phone remains close to the edge.
+- A WAV export re-synthesizes the page. That is deliberate (it keeps playback memory bounded) but it
+  costs one more inference pass.

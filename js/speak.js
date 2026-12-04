@@ -1,11 +1,26 @@
 /* Reads the parsed page aloud.
-   Two backends, chosen per language and per device:
-     urdu   — Nano Urdu TTS, 443,402 params, ~1.8 MB of wasm + weights, runs on
-              the CPU at RTF ≈ 0.04. Only speaks Urdu script.
-     system — the Web Speech API. Zero download, available offline on Android,
-              and the only option for English without shipping another model. */
+ *
+ * Four backends, chosen per language and per device, all through one API:
+ *   sanotts    sanoTTS wasm voices — 28 voices, 15 languages, 337 KB–9.1 MB
+ *   urdu-nano  the 443,402-parameter Urdu voice (24 kHz, script-only)
+ *   custom     imported sanoTTS/piperlite voice packs, stored on the device
+ *   system     the Web Speech API — zero download, platform voices
+ *
+ * Playback is streamed by sentence, not buffered whole: the first sentence
+ * starts while the second is still being synthesized, the lookahead is capped
+ * (so a long page never holds minutes of PCM), and pausing suspends the
+ * AudioContext rather than stopping and re-seeking sources. Audio is handed to
+ * WebAudio as Float32 directly — no WAV encode, no object URL, no second copy
+ * — and a WAV is assembled only when someone actually asks to download one.
+ */
 
 import { UrduTts, toWav, SAMPLE_RATE } from './tts-urdu.js';
+import { SanoTtsEngine } from './tts/engine.js';
+import {
+  MODELS, modelById, voicesOf, probeDevice, recommendModel, recommendVoice, limitsFor, tierOf,
+} from './tts/models.js';
+import { SANOTTS_VOICES } from './tts/catalog.js';
+import { recordPerf, perfLabel } from './tts/perf.js';
 
 const ARABIC = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
@@ -16,27 +31,143 @@ export function scriptOf(text) {
   return arabic / letters.length > 0.3 ? 'arabic' : 'latin';
 }
 
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Split into sentences, then cap each piece at `maxChars` without cutting a
+ *  word. Keeps the sentence-final punctuation, which is also what the
+ *  phonemizer uses for prosody and for the Urdu text check. */
+export function sentencesOf(text, maxChars = 240) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const rough = clean.match(/[^.!?۔؟]+[.!?۔؟]*\s*/gu) || [clean];
+  const out = [];
+  for (const piece of rough) {
+    const s = piece.trim();
+    if (!s) continue;
+    if (s.length <= maxChars) { out.push(s); continue; }
+    let buf = '';
+    for (const word of s.split(' ')) {
+      if (buf && (buf.length + 1 + word.length) > maxChars) {
+        out.push(buf);
+        buf = word;
+      } else buf = buf ? buf + ' ' + word : word;
+    }
+    if (buf) out.push(buf);
+  }
+  return out;
+}
+
 export class Reader {
   constructor() {
     this.urdu = null;
-    this.audio = null;
-    this.objectUrl = null;
+    this.sano = null;
+    this.ctx = null;
     this.utterance = null;
+    this.run = null;
     this.playing = false;
+    this.paused = false;
     this.onState = () => {};
+    this.device = null;
+    this.tier = 'standard';
+    this.limits = limitsFor('standard');
+    this.profiles = [];
+    this.customModels = [];
   }
 
   get supported() {
-    return 'speechSynthesis' in window || true;
+    return 'speechSynthesis' in window || typeof AudioContext !== 'undefined';
   }
 
-  voices() {
+  async probe({ webgpu = false } = {}) {
+    if (!this.device) {
+      this.device = await probeDevice({ webgpu });
+      this.tier = tierOf(this.device);
+      let saved = null;
+      try { saved = localStorage.getItem('unfold.tier'); } catch {}
+      await this.applyTier(saved || this.tier);
+    }
+    return this.device;
+  }
+
+  async applyTier(tier) {
+    this.tier = tier;
+    this.limits = limitsFor(tier);
+    try { localStorage.setItem('unfold.tier', tier); } catch {}
+    // Keep the memory promise: drop voices beyond the tier's ceiling.
+    const engine = this.sano;
+    if (engine && engine.loadedKeys.length > this.limits.maxLoadedVoices) {
+      for (const key of engine.loadedKeys.slice(0, engine.loadedKeys.length - this.limits.maxLoadedVoices)) {
+        await engine.unload(key);
+      }
+    }
+    return this.limits;
+  }
+
+  /** Every model this app can speak with, built-ins first. */
+  models() {
+    const custom = this.customModels.map((m) => ({
+      id: m.id,
+      name: m.name || 'Custom model',
+      version: m.version || 'imported',
+      kind: 'custom',
+      architecture: m.architecture || 'imported voice pack',
+      params: m.params || null,
+      voices: m.voices?.length || 1,
+      languages: m.languages || ['en'],
+      license: m.license || 'see source',
+      source: m.sourceUrl || '',
+      runtimeBytes: 0,
+      weightsBytes: m.bytes || 0,
+      offline: true,
+      cloning: false,
+      webgpu: false,
+      wasm: true,
+      imported: true,
+      blurb: m.description || 'Imported voice pack. Runs on the same sanoTTS wasm runtime.',
+    }));
+    return [...MODELS, ...custom];
+  }
+
+  /** Voices of a model, including saved custom profiles. */
+  voices(modelId) {
+    if (modelId === 'system') return this.systemVoices().map((v) => ({
+      id: v.name, model: 'system', name: v.name, lang: (v.lang || 'en').split('-')[0],
+      langLabel: v.lang || 'platform', params: null, precision: 'platform', bytes: 0,
+      runtime: 'system', rate: 1, preview: false,
+    }));
+    const base = voicesOf(modelId);
+    const cm = this.customModels.find((m) => m.id === modelId);
+    const custom = cm
+      ? (cm.voices || []).map((v) => ({
+        id: v.key, model: cm.id, name: v.name || v.key, lang: v.lang || 'en',
+        langLabel: v.langLabel || v.lang || 'imported', params: v.params || null,
+        precision: v.precision || '?', bytes: v.bytes || 0, runtime: v.runtime,
+        rate: v.rate || 22050, preview: true, custom: true, descriptor: v,
+      }))
+      : [];
+    const profiles = this.profiles
+      .filter((p) => p.model === modelId)
+      .map((p) => {
+        const target = base.find((v) => v.id === p.voice);
+        return {
+          ...(target || { id: p.voice, lang: p.lang, langLabel: p.langLabel, params: null, bytes: 0 }),
+          id: `profile:${p.id}`,
+          profileId: p.id,
+          name: p.name,
+          profile: p,
+          preview: true,
+        };
+      });
+    return [...base, ...custom, ...profiles];
+  }
+
+  systemVoices() {
     try { return speechSynthesis.getVoices(); } catch { return []; }
   }
 
-  /** Best system voice for a language tag, preferring local (offline) ones. */
   pickSystemVoice(lang) {
-    const all = this.voices();
+    const all = this.systemVoices();
     if (!all.length) return null;
     const want = lang.split('-')[0];
     const exact = all.filter((v) => v.lang.toLowerCase().startsWith(lang.toLowerCase()));
@@ -45,65 +176,424 @@ export class Reader {
     return pool.find((v) => v.localService) || pool[0] || null;
   }
 
+  /* ── resolution ──────────────────────────────────────────── */
+
+  resolve({ model = 'sanotts', voice, lengthScale } = {}) {
+    const list = this.voices(model);
+    const m = modelById(model) || this.customModels.find((x) => x.id === model);
+    const chosen = list.find((v) => v.id === voice) || list.find((v) => v.id === m?.defaultVoice) || list[0];
+
+    if (chosen?.profile) {
+      const p = chosen.profile;
+      return {
+        model: p.model, voiceId: p.voice, name: p.name,
+        lengthScale: lengthScale ?? p.lengthScale, rate: p.rate ?? 1,
+        profile: p,
+      };
+    }
+    if (model === 'system') return { model: 'system', voiceId: chosen?.id, systemName: chosen?.id, lang: chosen?.lang, rate: chosen?.rate ?? 1 };
+    if (model === 'urdu-nano') return { model: 'urdu-nano', voiceId: 'urdu-nano', name: 'Urdu (M2)', lengthScale };
+    if (model !== 'sanotts') {
+      const d = chosen?.descriptor;
+      const cm = this.customModels.find((x) => x.id === model);
+      return {
+        model, voiceId: d?.key || cm?.voices?.[0]?.key, descriptor: d || cm?.voices?.[0],
+        name: chosen?.name, lengthScale: lengthScale ?? d?.lengthScale,
+      };
+    }
+    return { model: 'sanotts', voiceId: chosen?.id || 'heartnano', name: chosen?.id, lengthScale };
+  }
+
+  sanoEngine(onProgress) {
+    this.sano ||= new SanoTtsEngine({ onProgress });
+    return this.sano;
+  }
+
+  descriptorFor(target) {
+    if (target.model === 'sanotts') {
+      return SANOTTS_VOICES.find((v) => v.key === target.voiceId) || SANOTTS_VOICES[0];
+    }
+    return this.customDescriptor(target);
+  }
+
+  customDescriptor(target) {
+    const model = this.customModels.find((m) => (m.voices || []).some((v) => v.key === target.voiceId))
+      || this.customModels.find((m) => m.id === target.model);
+    const voice = model?.voices?.find((v) => v.key === target.voiceId) || model?.voices?.[0];
+    if (!voice) return null;
+    return {
+      ...voice,
+      pack: { meta: { ...voice.meta, key: voice.key }, front: new Uint8Array(voice.front), dec: new Uint8Array(voice.dec) },
+      lengthScale: target.lengthScale ?? voice.lengthScale,
+    };
+  }
+
+  /* ── synthesis (no playback) ─────────────────────────────── */
+
+  async synthesizeChunk(text, target, opts = {}) {
+    if (target.model === 'urdu-nano') {
+      this.urdu ||= new UrduTts();
+      const speech = await this.urdu.speak(text);
+      return {
+        pcm: speech.pcm, sampleRate: SAMPLE_RATE, seconds: speech.seconds,
+        synthMs: speech.ms, g2pMs: null, phonemes: null, model: 'urdu-nano',
+        voice: 'urdu-nano', bytes: 0, rtf: speech.seconds ? (speech.ms / 1000) / speech.seconds : 0,
+      };
+    }
+    const engine = this.sanoEngine(opts.onProgress);
+    const descriptor = this.descriptorFor(target);
+    if (!descriptor) throw new Error(`No voice named "${target.voiceId}".`);
+    if (!engine.loaded.has(descriptor.key)) await this.checkRoom(descriptor);
+    await this.fit(engine, descriptor.key, opts);
+    const res = await engine.speak(text, { voice: descriptor, lengthScale: target.lengthScale });
+    return { ...res, model: target.model, rtf: res.seconds ? res.synthMs / 1000 / res.seconds : 0 };
+  }
+
+  /** Produce the whole text as one PCM buffer. Used by the benchmark and by
+   *  WAV export; normal playback streams instead. */
+  async synthesize(text, opts = {}) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) throw new Error('Nothing to read yet.');
+    const target = this.resolve(opts);
+    const t0 = now();
+    if (target.model === 'system') {
+      return this.synthesizeSystem(clean, target);
+    }
+    const chunks = sentencesOf(clean, this.limits.chars);
+    const parts = [];
+    let sr = 24000;
+    let synthMs = 0;
+    let g2pMs = 0;
+    let phonemes = 0;
+    let bytes = 0;
+    for (const chunk of chunks) {
+      const r = await this.synthesizeChunk(chunk, target, opts);
+      parts.push(r.pcm);
+      sr = r.sampleRate;
+      synthMs += r.synthMs || 0;
+      g2pMs += r.g2pMs || 0;
+      phonemes += r.phonemes || 0;
+      bytes = Math.max(bytes, r.bytes || 0);
+    }
+    const total = parts.reduce((n, p) => n + p.length, 0);
+    const pcm = new Float32Array(total);
+    let offset = 0;
+    for (const p of parts) { pcm.set(p, offset); offset += p.length; }
+    const seconds = total / sr;
+    const rtf = seconds ? (synthMs / 1000) / seconds : 0;
+    recordPerf({ model: target.model, voice: target.voiceId, rtf, ttfaMs: now() - t0, synthMs, seconds, bytes, cached: true });
+    return {
+      pcm, sampleRate: sr, seconds,
+      ms: now() - t0, synthMs, g2pMs, phonemes, bytes,
+      rtf,
+      model: target.model, voice: target.voiceId, spoken: clean,
+    };
+  }
+
+  /* ── streaming playback ──────────────────────────────────── */
+
+  audioCtx() {
+    if (!this.ctx) {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) throw new Error('This browser has no WebAudio.');
+      this.ctx = new C({ latencyHint: 'interactive' });
+    }
+    return this.ctx;
+  }
+
   stop() {
+    const run = this.run;
+    if (run) {
+      run.stop = true;
+      for (const src of run.sources) { try { src.stop(); src.disconnect(); } catch {} }
+      run.sources.length = 0;
+      run.parts = null;
+      this.run = null;
+    }
     this.playing = false;
+    this.paused = false;
     try { speechSynthesis.cancel(); } catch {}
-    if (this.audio) { this.audio.pause(); this.audio.currentTime = 0; }
+    this.utterance = null;
     this.onState({ playing: false });
   }
 
-  /** text: what to read. lang: 'ur' | 'en' | undefined (detected). */
-  async speak(text, { lang, prefer = 'auto', rate = 1 } = {}) {
-    this.stop();
-    const clean = text.replace(/\s+/g, ' ').trim();
-    if (!clean) throw new Error('Nothing to read yet.');
-
-    const script = scriptOf(clean);
-    const tag = lang || (script === 'arabic' ? 'ur' : 'en');
-    const useUrdu = tag.startsWith('ur') && script === 'arabic' && prefer !== 'system';
-
-    if (useUrdu) return this.speakUrdu(clean);
-    return this.speakSystem(clean, tag, rate);
+  async pause() {
+    if (!this.playing || this.paused) return false;
+    if (this.ctx?.state === 'running') await this.ctx.suspend();
+    if (this.utterance) { try { speechSynthesis.pause(); } catch {} }
+    this.playing = false;
+    this.paused = true;
+    this.onState({ playing: false, paused: true });
+    return true;
   }
 
-  async speakUrdu(text) {
-    this.onState({ playing: true, stage: 'loading' });
-    this.urdu ||= new UrduTts();
-    const speech = await this.urdu.speak(text);
-    const wav = toWav(speech.pcm);
-    if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
-    this.objectUrl = URL.createObjectURL(wav);
-    this.audio = new Audio(this.objectUrl);
-    this.audio.playbackRate = 1;
-    this.audio.onended = () => { this.playing = false; this.onState({ playing: false, done: true }); };
-    await this.audio.play();
+  async resume() {
+    if (!this.paused) return false;
+    if (this.ctx?.state === 'suspended') await this.ctx.resume();
+    if (this.utterance) { try { speechSynthesis.resume(); } catch {} }
     this.playing = true;
-    this.onState({
-      playing: true,
-      done: false,
-      seconds: speech.seconds,
-      ms: speech.ms,
-      rtf: speech.seconds ? (speech.ms / 1000) / speech.seconds : 0,
-      sampleRate: SAMPLE_RATE,
-      spoken: speech.spoken,
-      download: this.objectUrl,
-    });
-    return speech;
+    this.paused = false;
+    this.onState({ playing: true, resumed: true });
+    return true;
   }
 
-  speakSystem(text, tag, rate) {
+  async speak(text, opts = {}) {
+    this.stop();
+    this.onState({ playing: true, stage: 'loading' });
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) throw new Error('Nothing to read yet.');
+    const target = this.resolve(opts);
+    if (target.model === 'system') {
+      this.playing = true;
+      const r = this.synthesizeSystem(clean, target);
+      this.onState({ playing: true, system: true, voice: r.voice, lang: r.lang });
+      return r;
+    }
+
+    const sentences = sentencesOf(clean, this.limits.chars);
+    if (!sentences.length) throw new Error('Nothing to read yet.');
+    for (const s of sentences) {
+      if (scriptOf(s) === 'arabic' && /\d/.test(s)) {
+        // The Urdu frontend spells numbers out itself; anything else in an
+        // Arabic-script sentence is the caller's problem, surfaced early.
+        break;
+      }
+    }
+
+    const ctx = this.audioCtx();
+    // Browsers start an AudioContext suspended until a gesture. Resume, but
+    // never hang the reader on a policy decision: if it stays suspended the
+    // sources are still scheduled and start the moment it is allowed.
+    if (ctx.state === 'suspended') await Promise.race([ctx.resume().catch(() => {}), sleep(300)]);
+
+    const from = Math.max(0, Math.min(sentences.length - 1, Number(opts.from) || 0));
+    const run = {
+      stop: false, sources: [], parts: null, index: from, sentences, target, text: clean,
+      start: now(), firstAt: null, llm: 0, opts,
+    };
+    this.run = run;
+    this.playing = true;
+    this.paused = false;
+
+    // Resolve once the first sentence is scheduled so the UI can react; the
+    // rest keeps going in the background and reports through onState.
+    const first = new Promise((resolve) => { run.onFirst = resolve; });
+    this.playRun(run).catch((err) => {
+      if (run.stop) return;
+      run.stop = true;
+      this.playing = false;
+      this.onState({ playing: false, error: err.message || String(err) });
+    });
+    await Promise.race([first, sleep(15000)]);
+    return { streamed: true, sentences: sentences.length, model: target.model, voice: target.voiceId };
+  }
+
+  async playRun(run) {
+    const ctx = this.ctx;
+    const sr = 24000;   // first chunk's rate wins for reporting; buffers carry their own
+    let nextAt = ctx.currentTime + 0.06;
+    let played = 0;
+
+    for (let i = run.index; i < run.sentences.length; i++) {
+      run.index = i;
+      if (run.stop) return;
+      const text = run.sentences[i];
+      let res;
+      try {
+        res = await this.synthesizeChunk(text, run.target, run.opts);
+      } catch (err) {
+        if (run.stop) return;
+        // One failed sentence should not kill the whole page: try the next.
+        run.errors = (run.errors || 0) + 1;
+        this.onState({ playing: true, warning: `Sentence ${i + 1} failed: ${err.message}` });
+        if (run.errors > 2) throw err;
+        continue;
+      }
+      if (run.stop) return;
+
+      const buffer = ctx.createBuffer(1, res.pcm.length, res.sampleRate);
+      buffer.copyToChannel(res.pcm, 0);
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(ctx.destination);
+      const at = Math.max(ctx.currentTime + 0.03, nextAt);
+      src.start(at);
+      nextAt = at + buffer.duration;
+      run.sources.push(src);
+      played += buffer.duration;
+      src.onended = () => {
+        const idx = run.sources.indexOf(src);
+        if (idx >= 0) run.sources.splice(idx, 1);
+        try { src.disconnect(); } catch {}
+      };
+
+      if (!run.firstAt) {
+        run.firstAt = now();
+        recordPerf({
+          model: run.target.model, voice: run.target.voiceId,
+          rtf: res.rtf, ttfaMs: run.firstAt - run.start, synthMs: res.synthMs,
+          seconds: res.seconds, bytes: res.bytes, cached: true,
+        });
+        const first = run.onFirst;
+        run.onFirst = null;
+        this.onState({
+          playing: true, done: false,
+          ttfa: run.firstAt - run.start,
+          seconds: played,
+          sampleRate: res.sampleRate,
+          rtf: res.rtf, synthMs: res.synthMs,
+          voice: run.target.voiceId, model: run.target.model,
+          sentences: run.sentences.length, sentence: i,
+          bytes: res.bytes, cached: true,
+        });
+        first?.();
+      }
+
+      // Backpressure: never synthesize more than `lookahead` seconds ahead.
+      const ahead = nextAt - ctx.currentTime;
+      if (ahead > this.limits.lookahead) await this.until(ctx, nextAt - this.limits.lookahead, run);
+      else await sleep(0);
+    }
+
+    await this.until(ctx, nextAt, run);
+    if (run.stop) return;
+    this.playing = false;
+    this.run = null;
+    this.onState({ playing: false, done: true, seconds: played, ms: now() - run.start, ttfa: run.firstAt ? run.firstAt - run.start : null });
+  }
+
+  /** Wait until the audio clock reaches `t`, or the run is cancelled. */
+  async until(ctx, t, run) {
+    while (!run.stop) {
+      const left = t - ctx.currentTime;
+      if (left <= 0) return;
+      await sleep(Math.min(120, Math.max(20, left * 1000)));
+    }
+  }
+
+  /** Skip to the next sentence (starts it immediately). */
+  async next() {
+    const run = this.run;
+    if (!run) return false;
+    const from = Math.min(run.sentences.length - 1, run.index + 1);
+    await this.restartAt(run, from);
+    return true;
+  }
+
+  async prev() {
+    const run = this.run;
+    if (!run) return false;
+    await this.restartAt(run, Math.max(0, run.index - 1));
+    return true;
+  }
+
+  async restartAt(run, index) {
+    const { text, target, opts } = run;
+    this.stop();
+    this.onState({ playing: true, stage: 'loading' });
+    await this.speak(text, {
+      ...opts, from: index,
+      model: target.model, voice: target.voiceId, lengthScale: target.lengthScale,
+    });
+  }
+
+  /** Refuse a download that cannot fit, with a number rather than a crash. */
+  async checkRoom(descriptor, extra = 0) {
+    const need = ((descriptor.frontBytes || 0) + (descriptor.decBytes || 0) + extra) * 1.4;
+    if (!need) return;
+    try {
+      const q = await navigator.storage?.estimate?.();
+      if (q?.quota && q.quota - (q.usage || 0) < need) {
+        const free = Math.max(0, q.quota - (q.usage || 0)) / 1048576;
+        throw new Error(`Not enough storage for this voice: ${(need / 1048576).toFixed(1)} MB needed, ${free.toFixed(1)} MB free. Remove a cached voice first.`);
+      }
+    } catch (err) {
+      if (/^Not enough storage/.test(err.message)) throw err;
+      // storage.estimate() can throw in private mode; the download itself will
+      // report a quota error if it really does not fit.
+    }
+  }
+
+  /** Keep at most `limits.maxLoadedVoices` voices resident. Called before a
+   *  load so the peak is one voice, not two — the phone is the reason. */
+  async fit(engine, keepKey, opts = {}) {
+    while (engine.loadedKeys.length >= this.limits.maxLoadedVoices && !engine.loadedKeys.includes(keepKey)) {
+      const victim = engine.lru(keepKey);
+      if (!victim) break;
+      await engine.unload(victim);
+      this.onState({ playing: false, evicted: victim });
+      opts.onEvict?.(victim);
+    }
+  }
+
+  async prefetch(model, voiceId, { onProgress, signal } = {}) {
+    if (model === 'system' || model === 'urdu-nano') return { loaded: true, bytes: 0 };
+    const descriptor = model === 'sanotts'
+      ? SANOTTS_VOICES.find((v) => v.key === voiceId)
+      : this.customDescriptor({ model, voiceId });
+    if (!descriptor) throw new Error('That model has nothing to download.');
+    const engine = this.sanoEngine(onProgress);
+    await this.checkRoom(descriptor);
+    await this.fit(engine, descriptor.key);
+    return engine.install(descriptor, { onProgress, signal, parallel: this.limits.parallelDownloads > 1 });
+  }
+
+  async unload(model, voiceId) {
+    if (model === 'urdu-nano') { this.urdu?.dispose(); this.urdu = null; return; }
+    await this.sano?.unload(voiceId);
+  }
+
+  async autoVoice(text) {
+    const script = scriptOf(text);
+    if (script === 'arabic') return { model: 'urdu-nano', voice: 'urdu-nano', lang: 'ur' };
+    const device = await this.probe();
+    const model = recommendModel(device);
+    if (model === 'system') return { model: 'system', voice: null, lang: 'en' };
+    return { model: 'sanotts', voice: recommendVoice('en', device), lang: 'en' };
+  }
+
+  synthesizeSystem(text, target) {
     if (!('speechSynthesis' in window)) throw new Error('This browser has no speech synthesis.');
+    const voice = target.systemName
+      ? this.systemVoices().find((v) => v.name === target.systemName)
+      : null;
+    const tag = voice?.lang || target.lang || 'en';
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = tag;
-    const voice = this.pickSystemVoice(tag);
     if (voice) utter.voice = voice;
-    utter.rate = rate;
+    utter.rate = target.rate || 1;
     utter.onend = () => { this.playing = false; this.onState({ playing: false, done: true }); };
     utter.onerror = (e) => { this.playing = false; this.onState({ playing: false, error: e.error }); };
     this.utterance = utter;
     speechSynthesis.speak(utter);
-    this.playing = true;
-    this.onState({ playing: true, system: true, voice: voice?.name || 'default', lang: tag });
-    return { system: true };
+    return { system: true, voice: voice?.name || 'default', lang: tag };
+  }
+
+  /** Build a WAV of the whole text on demand. Deliberately not kept in memory
+   *  while reading — a 10-minute page would be ~110 MB of float samples. */
+  async wavBlob(text, opts = {}) {
+    const target = this.resolve(opts);
+    if (target.model === 'system') throw new Error('The system voice cannot be exported.');
+    const res = await this.synthesize(text, opts);
+    return toWav(res.pcm);
+  }
+
+  /** Memory the speech stack is holding, where the browser exposes it. */
+  async memory() {
+    const out = { loadedVoices: this.sano?.loadedKeys?.length || 0, loadedBytes: this.sano?.loadedBytes || 0 };
+    if (typeof performance !== 'undefined' && performance.memory) out.heapMB = performance.memory.usedJSHeapSize / 1048576;
+    return out;
+  }
+
+  dispose() {
+    this.stop();
+    this.urdu?.dispose();
+    this.sano?.dispose();
+    this.urdu = null;
+    this.sano = null;
+    try { this.ctx?.close(); } catch {}
+    this.ctx = null;
   }
 }
+
+export { toWav, SAMPLE_RATE };

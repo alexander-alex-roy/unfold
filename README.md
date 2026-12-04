@@ -67,16 +67,33 @@ free-form instructions.
 ## Reading it aloud
 
 The play button under the output speaks the parsed page, not the image, so what you hear is what the OCR
-actually got.
+actually got. Playback is streamed sentence by sentence: the first sentence starts while the next is
+still being synthesized, pause suspends the audio clock, and a 20-minute page never holds 20 minutes
+of PCM.
 
-- **English** — the Web Speech API. No download, works offline on Android, and the only sensible
-  choice without shipping another model.
-- **Urdu** — a 443,402-parameter neural voice (Nano Urdu TTS), ~1.8 MB of WASM plus weights, running
-  on the CPU at RTF ≈ 0.04, about 30× faster than real time. It speaks Urdu script only, so English
-  text routes to the system voice automatically.
+- **English and 14 other languages** — the [sanoTTS](https://github.com/Ampixa/sanoTTS) WebAssembly
+  runtime: 28 voices from 510K to 2.27M parameters, 337 KB to 9.1 MB of weights each, fetched per
+  voice on first use and kept in the Cache API. The runtime itself is ~3.8 MB once (eSpeak NG
+  phonemizer included).
+- **Urdu** — a 443,402-parameter neural voice (Nano Urdu TTS), ~1.6 MB of WASM plus weights, running
+  on the CPU at RTF ≈ 0.07. It speaks Urdu script only, so English text routes elsewhere.
+- **System voice** — the Web Speech API. Zero download, offline where the platform provides local
+  voices. The fallback when no neural voice fits.
 
-The Urdu voice is CC BY-NC 4.0 (non-commercial); eSpeak NG is GPLv3 and the sanoTTS runtime is MIT.
-See `LICENSES.md`.
+**Voice studio** (sliders button next to the voice pickers) manages models, voices, downloads and
+custom packs. It shows measured sizes, parameter counts, per-precision estimates (FP32/FP16/INT8/INT4
+derived from the checkpoint shapes), the license and source for each model, what is installed versus
+remote, the device tier and its limits, and a benchmark tab.
+
+Custom voices: import a sanoTTS/piperlite voice pack (`meta.json` + front and decoder blobs) from local
+files or a URL. Every declared size and `sha256` is re-checked before the pack is accepted, and a bad
+pack is rejected with the reason. A voice that needs conversion is not silently faked: an ONNX file is
+inspected (opset, initializers, parameter count, inputs/outputs) and saved as metadata with the
+pipeline it would need. Models that clone voices (pocket-tts, KittenTTS 2) are not browser-ready here,
+so the app says so instead of offering a fake clone button.
+
+Urdu is CC BY-NC 4.0 (non-commercial); eSpeak NG and the sanoTTS runtime/voices are GPLv3. See
+`LICENSES.md`.
 
 ## What is in the box
 
@@ -89,12 +106,23 @@ js/engines.js           device detection, model cache, engine selection
 js/worker.js            Granite Docling 258M: transformers.js + ONNX Runtime Web
 js/liteparse-worker.js  LiteParse + OCRia Nano: OCR, layout, tables
 js/ocr-urdu-worker.js   Tesseract.js fallback for Urdu Nastaliq
-js/speak.js             Reader: chooses the system voice or the Urdu model
+js/speak.js             Reader: streaming playback, model/voice routing, pause/resume
 js/tts-urdu.js          Urdu text → phonemes (number and abbreviation expansion)
-js/tts-worker.js        runs the voice off the main thread
+js/tts-worker.js        runs the Urdu voice off the main thread
+js/sanotts-worker.js    runs sanoTTS voices; keeps weights until unloaded
+js/studio.js            voice studio: models, voices, imports, benchmark
+js/tts/catalog.js       measured model/voice catalogue (sizes, params, licenses)
+js/tts/store.js         Cache API weights: dedupe, resume, sha256, quota
+js/tts/models.js        device probe, performance tiers, recommendations
+js/tts/engine.js        sanoTTS engine, LRU ceiling, unload
+js/tts/custom.js        voice-pack validation, IndexedDB, ONNX inspection
+js/tts/bench.js         benchmark and stress harness
+js/tts/perf.js          measured RTF per voice, kept across reloads
 tts/                    espeak-ng + Nano Urdu voice, WASM
+tts/sanotts/            sanoTTS runtime (G2P + piperlite + nano), WASM
 samples/                demo pages, a reference DocLang
-bench.html              benchmark harness (see PERFORMANCE.md)
+bench.html              OCR benchmark harness (see PERFORMANCE.md)
+bench-tts.html          voice benchmark + seven stress tests
 tools/serve.py          dev server with COOP/COEP
 ```
 
@@ -105,10 +133,16 @@ First paint is about 60 KB of HTML/CSS/JS.
 ## Storage
 
 The first run downloads only the engine you picked: ~54 MB for LiteParse, ~385 MB for Docling 258M,
-~1.8 MB for the Urdu voice. Weights land in the Cache API (`transformers-cache` for Docling, the
-LiteParse cache for OCR), persistent storage is requested via `navigator.storage.persist()`, and
-everything is reused offline afterwards. The pill in the header shows the cached size; clicking it
-clears the cache.
+337 KB–9.1 MB for a sanoTTS voice plus a 3.8 MB runtime shared by all of them, or nothing at all for
+the system voice. Weights land in the Cache API (`transformers-cache` for Docling, the LiteParse
+cache for OCR, `unfold-tts` for voices), persistent storage is requested via
+`navigator.storage.persist()`, and everything is reused offline afterwards. The pill in the header
+shows the cached size; clicking it clears the cache.
+
+Downloads are deduped by URL, resumable within the session with `Range`, and verified against the
+size and `sha256` in each voice's `meta.json` before use. An interrupted download is never written to
+the cache as if it were whole. The studio shows installed versus remote voices, per-voice size, the
+remaining storage estimate, and lets you unload a voice from memory without deleting its files.
 
 ## Deploy
 

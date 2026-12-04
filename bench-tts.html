@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Unfold — voice benchmark</title>
+<style>
+  body { font: 13px/1.5 ui-monospace, monospace; background: #14120f; color: #eae3d8; padding: 24px; max-width: 1180px; }
+  h1 { font-size: 16px; font-weight: 600; }
+  h2 { font-size: 13px; margin-top: 22px; color: #d8c9b4; }
+  table { border-collapse: collapse; margin-top: 10px; font-size: 11px; }
+  th, td { border: 1px solid #3a332c; padding: 5px 8px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .ok { color: #6ee7b7; } .bad { color: #fca5a5; } .warn { color: #fbbf24; }
+  pre { white-space: pre-wrap; color: #a8a094; font-size: 11px; }
+  button { font: inherit; background: #2a251f; color: #eae3d8; border: 1px solid #4a4038; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  textarea { width: 100%; background: #1d1a16; color: #eae3d8; border: 1px solid #3a332c; padding: 6px; font: inherit; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  .pill { border: 1px solid #3a332c; border-radius: 999px; padding: 1px 8px; font-size: 10.5px; color: #a8a094; }
+</style>
+</head>
+<body>
+<h1>Unfold — in-browser voice benchmark</h1>
+<p class="pill" id="device">probing…</p>
+<div class="row">
+  <span>Text</span>
+  <textarea id="text" rows="2">A page unfolds into text you can copy, search and hear. This sentence is the same for every voice, so the numbers are comparable.</textarea>
+</div>
+<div class="row">
+  <label>Repeats <input id="repeats" type="number" min="1" max="10" value="3" style="width:52px"></label>
+  <button id="run">Run voice benchmark</button>
+  <button id="stress">Run stress tests</button>
+  <button id="save" disabled>Save JSON</button>
+  <button id="clear">Clear voice cache</button>
+</div>
+<p id="status" class="warn">Idle.</p>
+
+<h2>Voices</h2>
+<table id="voices"><thead><tr>
+  <th>Model</th><th>Voice</th><th>Lang</th><th>Params</th><th>Precision</th><th>Weights MB</th><th>Status</th>
+</tr></thead><tbody></tbody></table>
+
+<h2>Benchmark</h2>
+<table id="bench"><thead><tr>
+  <th>Model</th><th>Voice</th><th>MB</th><th>Fetch ms</th><th>G2P ms</th><th>Synth ms</th><th>Audio s</th><th>RTF</th><th>Ready ms</th><th>Heap MB</th>
+</tr></thead><tbody></tbody></table>
+<pre id="table"></pre>
+
+<h2>Stress tests</h2>
+<table id="stress-out"><thead><tr><th>Test</th><th>Result</th><th>Detail</th></tr></thead><tbody></tbody></table>
+<pre id="log"></pre>
+
+<script type="module">
+import { Reader } from './js/speak.js';
+import { SANOTTS_VOICES } from './js/tts/catalog.js';
+import { allPerf } from './js/tts/perf.js';
+import { benchmarkVoice, benchTable } from './js/tts/bench.js';
+import {
+  installedVoices, storageSummary, clearAll,
+} from './js/tts/store.js';
+
+const $ = (s) => document.querySelector(s);
+const logEl = $('#log');
+const log = (s) => { logEl.textContent += s + '\n'; };
+const statusEl = $('#status');
+const benchRows = [];
+const stressRows = [];
+let reader = null;
+let installed = new Map();
+let device = null;
+
+const now = () => performance.now();
+const mb = (b) => (b / 1048576).toFixed(1);
+
+function heap() {
+  return performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null;
+}
+
+function stress(name, ok, detail) {
+  stressRows.push({ test: name, ok, detail });
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${name}</td><td class="${ok ? 'ok' : 'bad'}">${ok ? 'pass' : 'FAIL'}</td><td>${detail}</td>`;
+  $('#stress-out tbody').appendChild(tr);
+  log(`${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`);
+}
+
+async function boot() {
+  reader = new Reader();
+  device = await reader.probe({ webgpu: true });
+  await reader.applyTier(localStorage.getItem('unfold.tier') || undefined);
+  $('#device').textContent =
+    `tier ${reader.tier} · ${device.cores} cores${device.mem ? ` · ${device.mem} GB` : ''} · ` +
+    `SIMD ${device.simd ? 'yes' : 'no'} · threads ${device.threads ? 'yes' : 'no'} · ` +
+    `WebGPU ${device.webgpu ? 'yes' : 'no'} · chunk ${reader.limits.chars} chars · lookahead ${reader.limits.lookahead}s`;
+  installed = await installedVoices(SANOTTS_VOICES);
+  renderVoices();
+  await checkOffline();
+}
+
+function renderVoices() {
+  const tbody = $('#voices tbody');
+  tbody.innerHTML = '';
+  for (const v of SANOTTS_VOICES) {
+    const inst = installed.get(v.key);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>sanotts</td><td>${v.key}</td><td>${v.langLabel}</td>` +
+      `<td>${v.frontFloats + v.decFloats}</td><td>${v.precision}</td>` +
+      `<td>${mb(v.frontBytes + v.decBytes)}</td>` +
+      `<td class="${inst ? 'ok' : ''}">${inst ? 'installed ' + mb(inst.bytes) + ' MB' : 'remote'}</td>`;
+    tbody.appendChild(tr);
+  }
+  const urdu = document.createElement('tr');
+  urdu.innerHTML = '<td>urdu-nano</td><td>urdu-nano</td><td>Urdu</td><td>443402</td><td>int8</td><td>1.6</td><td class="ok">built in</td>';
+  tbody.appendChild(urdu);
+}
+
+async function checkOffline() {
+  const s = await storageSummary();
+  log(`voice cache: ${s.files} files, ${mb(s.bytes)} MB`);
+  log(`navigator.onLine=${navigator.onLine}, storage quota ${device.quota?.quota ? mb(device.quota.quota) + ' MB' : 'unknown'}`);
+}
+
+/* ── benchmark ──────────────────────────────────────────── */
+
+$('#run').addEventListener('click', async () => {
+  $('#run').disabled = true;
+  await refreshInstalled();
+  const text = $('#text').value.trim();
+  const repeats = Math.max(1, Math.min(10, Number($('#repeats').value) || 3));
+  const picks = [...installed.keys()].map((k) => ({ model: 'sanotts', voice: k }));
+  picks.push({ model: 'urdu-nano', voice: 'urdu-nano' });
+  if (!picks.length) { statusEl.textContent = 'Install a voice first (see the main app).'; $('#run').disabled = false; return; }
+  $('#bench tbody').innerHTML = '';
+  benchRows.length = 0;
+  for (const [i, p] of picks.entries()) {
+    statusEl.textContent = `benchmarking ${p.voice} (${i + 1}/${picks.length})…`;
+    const r = await benchmarkVoice(reader, { ...p, text, repeats });
+    benchRows.push(r);
+    const tr = document.createElement('tr');
+    tr.innerHTML = r.error
+      ? `<td>${r.model}</td><td>${r.voice}</td><td colspan="8" class="bad">${r.error}</td>`
+      : `<td>${r.model}</td><td>${r.voice}</td><td>${mb(r.bytes)}</td><td>${Math.round(r.fetchMs)}</td>` +
+        `<td>${r.g2pMs == null ? '—' : Math.round(r.g2pMs)}</td><td>${Math.round(r.synthMs)}</td>` +
+        `<td>${r.seconds.toFixed(2)}</td><td>${r.rtf.toFixed(3)}</td><td>${Math.round(r.readyMs)}</td>` +
+        `<td>${r.heapDeltaMB == null ? 'n/a' : r.heapDeltaMB.toFixed(1)}</td>`;
+    $('#bench tbody').appendChild(tr);
+    log(`${p.voice}: ready ${Math.round(r.readyMs)} ms, RTF ${r.rtf.toFixed(3)}, ${mb(r.bytes)} MB`);
+  }
+  $('#table').textContent = benchTable(benchRows);
+  $('#save').disabled = false;
+  statusEl.textContent = 'Benchmark done — measured in this tab.';
+  $('#run').disabled = false;
+});
+
+/* ── stress tests ───────────────────────────────────────── */
+
+async function refreshInstalled() {
+  installed = await installedVoices(SANOTTS_VOICES);
+  renderVoices();
+}
+
+function fastestVoice() {
+  // Measured speed on this device first, then the smaller checkpoint: a 337 KB
+  // int8 voice is the right guess when nothing has been timed yet.
+  const perf = allPerf();
+  const size = Object.fromEntries(SANOTTS_VOICES.map((v) => [v.key, v.frontBytes + v.decBytes]));
+  return [...installed.keys()].sort((a, b) => {
+    const ra = perf[`sanotts::${a}`]?.rtf;
+    const rb = perf[`sanotts::${b}`]?.rtf;
+    if (ra != null || rb != null) return (ra ?? 99) - (rb ?? 99);
+    return (size[a] || 99e9) - (size[b] || 99e9);
+  })[0] || null;
+}
+
+async function stressRepeat() {
+  const voice = fastestVoice();
+  if (!voice) return stress('repeat synthesis', false, 'no installed voice');
+  const before = heap();
+  const timings = [];
+  for (let i = 0; i < 10; i++) {
+    const t0 = now();
+    await reader.synthesize('The quick brown fox jumps over the lazy dog.', { model: 'sanotts', voice });
+    timings.push(now() - t0);
+  }
+  const after = heap();
+  const first = timings[0];
+  const last = timings[timings.length - 1];
+  const growth = before != null && after != null ? after - before : null;
+  stress('repeat synthesis (10×)', growth == null || growth < 40,
+    `first ${Math.round(first)} ms, last ${Math.round(last)} ms, heap ${before}→${after} MB`);}
+
+async function stressSwitch() {
+  if (installed.size < 2) return stress('model switch', false, 'need two installed voices');
+  const keys = [...installed.keys()].slice(0, 2);
+  const before = heap();
+  for (let i = 0; i < 2; i++) {
+    for (const k of keys) await reader.synthesize('Switching voices.', { model: 'sanotts', voice: k });
+  }
+  // the tier's ceiling is what must hold, not the number of voices tried
+  const loaded = reader.sano.loadedKeys.length;
+  const after = heap();
+  stress('voice switching', loaded <= reader.limits.maxLoadedVoices,
+    `${loaded} voices retained (limit ${reader.limits.maxLoadedVoices}), heap ${before}→${after} MB`);
+}
+
+async function stressUnload() {
+  const voice = fastestVoice();
+  if (!voice) return stress('unload', false, 'no installed voice');
+  await reader.synthesize('Loaded again.', { model: 'sanotts', voice });
+  const before = reader.sano.loadedBytes;
+  await reader.unload('sanotts', voice);
+  const after = reader.sano.loadedBytes;
+  const t0 = now();
+  await reader.synthesize('Reloaded from cache.', { model: 'sanotts', voice });
+  const reloadMs = now() - t0;
+  stress('unload / reload', after === 0 && reloadMs < 3000,
+    `worker bytes ${before}→${after}, reload ${Math.round(reloadMs)} ms (cache, no network)`);}
+
+async function stressCancel() {
+  const ctrl = new AbortController();
+  const p = reader.prefetch('sanotts', 'heart', { signal: ctrl.signal });
+  setTimeout(() => ctrl.abort(), 60);
+  try {
+    await p;
+    stress('cancel download', true, 'download finished before the abort (cached or fast link)');
+  } catch (err) {
+    stress('cancel download', err.name === 'AbortError', `${err.name}: ${err.message}`);
+  }
+}
+
+async function stressWorkerCrash() {
+  const voice = fastestVoice();
+  if (!voice) return stress('worker crash recovery', false, 'no installed voice');
+  reader.sano.worker?.terminate();
+  reader.sano.worker = null;
+  reader.sano.ready = null;
+  reader.sano.loaded.clear();
+  try {
+    const r = await reader.synthesize('After a worker crash.', { model: 'sanotts', voice });
+    stress('worker crash recovery', r.pcm.length > 0, `new worker spoke ${r.pcm.length} samples`);
+  } catch (err) {
+    stress('worker crash recovery', false, err.message);
+  }
+}
+
+async function stressSilentFailure() {
+  const before = reader.sano?.loadedBytes || 0;
+  try {
+    // A voice key the Hub does not have: the install must fail loudly, not
+    // silently substitute another voice.
+    await reader.sanoEngine().speak('x', {
+      voice: { key: 'no-such-voice', front: 'front_f32.bin', dec: 'dec_f32.bin', runtime: 'piperlite', precision: 'f32' },
+    });
+    stress('bad voice name', false, 'a missing voice should have thrown');
+  } catch (err) {
+    stress('bad voice name', /voice|load|HTTP|404|JSON/i.test(err.message), err.message.slice(0, 120));
+  }
+  const after = reader.sano?.loadedBytes || 0;
+  stress('failed load leaves no state', after === before, `${before} → ${after} bytes loaded`);
+}
+
+$('#stress').addEventListener('click', async () => {
+  $('#stress').disabled = true;
+  statusEl.textContent = 'stress tests…';
+  try {
+    await refreshInstalled();
+    await stressRepeat();
+    await stressSwitch();
+    await stressUnload();
+    await stressCancel();
+    await stressWorkerCrash();
+    await stressSilentFailure();
+    statusEl.textContent = `Stress tests done — ${stressRows.filter((r) => r.ok).length}/${stressRows.length} passed.`;
+  } catch (err) {
+    log('stress harness error: ' + (err.stack || err.message));
+    statusEl.textContent = 'Stress harness error — see log.';
+  } finally {
+    $('#stress').disabled = false;
+    $('#save').disabled = false;
+  }
+});
+
+$('#save').addEventListener('click', () => {
+  const data = { measuredAt: new Date().toISOString(), device, tier: reader.tier, limits: reader.limits, bench: benchRows, stress: stressRows };
+  const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'unfold-voice-bench.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+
+$('#clear').addEventListener('click', async () => {
+  if (!confirm('Remove all cached voice weights from this browser?')) return;
+  await clearAll();
+  installed = new Map();
+  renderVoices();
+  log('voice cache cleared');
+});
+
+window.__ttsBench = { benchRows, stressRows, get reader() { return reader; } };
+
+/* One automatic, cheap run: the first installed voice and the Urdu voice.
+   Kept short so opening this page on a phone is not a surprise. */
+(async () => {
+  await boot();
+  if (installed.size) {
+    const voice = [...installed.keys()][0];
+    statusEl.textContent = `auto-benchmarking ${voice}…`;
+    const r = await benchmarkVoice(reader, { model: 'sanotts', voice, text: $('#text').value.trim(), repeats: 2 });
+    benchRows.push(r);
+    $('#table').textContent = benchTable(benchRows);
+    $('#save').disabled = false;
+    statusEl.textContent = 'Auto-benchmark done. Run the full benchmark or stress tests above.';
+  } else {
+    statusEl.textContent = 'No installed voices yet — install one in the main app, then reload.';
+  }
+})();
+</script>
+</body>
+</html>

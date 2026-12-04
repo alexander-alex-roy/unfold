@@ -7,13 +7,19 @@ terms differ; the ones that matter are listed here.
 
 | Component | Where | License |
 | --- | --- | --- |
-| eSpeak NG (`espeak-ur.js`, `espeak-ur.wasm`) | `tts/` | **GPL-3.0** |
-| Nano Urdu TTS runtime (`nano.js`, `nano.wasm`) | `tts/` | MIT (sanoTTS) |
-| Nano Urdu voice (443K parameters) | `tts/nano.wasm` | **CC BY-NC 4.0** — non-commercial use only |
+| eSpeak NG (`tts/espeak-ur.js`, `tts/espeak-ur.wasm`) | `tts/` | **GPL-3.0** |
+| Nano Urdu TTS runtime (`tts/nano.js`, `tts/nano.wasm`) | `tts/` | **GPL-3.0** (sanoTTS) |
+| Nano Urdu voice (443,402 parameters) | `tts/nano.wasm` | **CC BY-NC 4.0** — non-commercial use only |
+| sanoTTS WebAssembly runtime + eSpeak NG G2P (`tts/sanotts/`, 3.8 MB) | `tts/sanotts/` | **GPL-3.0** |
+| sanoTTS voices (28 voices, 15 languages) | fetched at runtime from `ampixa/sanoTTS` on Hugging Face | **GPL-3.0** |
 
-The voice is the constraint to know about: CC BY-NC 4.0 forbids commercial use of the voice itself.
-If you deploy Unfold commercially, drop the Urdu voice or replace it with one you have rights to;
-English reading aloud uses the browser's own voice and is unaffected.
+The voices are the constraint to know about: the Urdu voice is CC BY-NC 4.0, which forbids commercial
+use of that voice, and the sanoTTS runtime and its voices are GPL-3.0, which is copyleft. If you deploy
+Unfold commercially, either comply with the GPL for `tts/sanotts/` and the fetched voices, or drop
+them; the Web Speech API path is unaffected.
+
+Voice weights are downloaded by the page, not vendored, except the Urdu pair above. They are stored in
+the browser's Cache API (`unfold-tts`) and can be removed at any time from the voice studio.
 
 ## Loaded at runtime, not vendored
 
