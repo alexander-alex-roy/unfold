@@ -790,3 +790,47 @@ html.contrast .doc { color: var(--ink); }
 .listen-rate { width: auto; min-width: 74px; max-width: 24vw; padding: 4px 6px; font-size: 12px; }
 
 .listen-pitch { width: auto; min-width: 86px; max-width: 26vw; padding: 4px 6px; font-size: 12px; }
+
+/* ── preview: a page, not a dump ─────────────────────────── */
+
+.pane.paper { display: flex; flex-direction: column; align-items: center; }
+.pane.paper .doc {
+  max-width: min(72ch, 100%); width: 100%;
+  margin: 0 auto;
+}
+.doc { font-size: var(--read-size, 15px); line-height: var(--read-line, 1.62); }
+.doc > * { margin-top: 0; }
+.doc h1 { font-size: 1.55em; line-height: 1.2; margin: 0 0 .5em; letter-spacing: -.01em; }
+.doc h2 { font-size: 1.24em; line-height: 1.25; margin: 1.4em 0 .4em; }
+.doc h3 { font-size: 1.1em; margin: 1.2em 0 .3em; }
+.doc h4, .doc h5, .doc h6 { font-size: 1em; margin: 1em 0 .25em; color: var(--ink-2); }
+.doc p, .doc ul, .doc ol { margin: 0 0 .75em; }
+.doc ul, .doc ol { padding-left: 1.25em; }
+.doc li { margin-bottom: .25em; }
+.doc li > p { margin-bottom: 0; }
+
+/* A table wider than the column scrolls itself; before this it pushed the whole
+   paper pane sideways, which is what a "broken preview" looked like. */
+.doc .tbl { overflow-x: auto; margin: .6em 0 1em; -webkit-overflow-scrolling: touch; }
+.doc .tbl table { margin: 0; min-width: 100%; border-radius: 6px; }
+.doc table { font-variant-numeric: tabular-nums; }
+.doc th { text-align: left; word-break: normal; }
+.doc td { overflow-wrap: anywhere; }
+.doc code { font: 500 .92em/1.45 var(--mono); background: var(--surface-2); padding: 1px 4px; border-radius: 3px; }
+.doc blockquote { margin: .8em 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--accent); color: var(--ink-2); }
+
+/* ── voice popover ──────────────────────────────────────── */
+
+.voice-chip { max-width: 34vw; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-chip span { overflow: hidden; text-overflow: ellipsis; }
+.voice-grid {
+  display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center;
+  gap: 8px 10px; padding: 4px 0 12px;
+}
+.voice-grid .opt-label { margin: 0; }
+.voice-grid .select { width: 100%; max-width: none; min-width: 0; min-height: 38px; font-size: 13px; }
+@media (max-width: 430px) {
+  .voice-grid { grid-template-columns: 1fr; gap: 4px; }
+  .voice-grid .opt-label { margin-top: 6px; font-size: 10.5px; }
+  .voice-chip { max-width: 42vw; }
+}

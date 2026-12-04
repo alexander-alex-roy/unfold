@@ -366,20 +366,9 @@
       <button class="icon-btn sm" id="nextBtn" type="button" title="Next sentence" aria-label="Next sentence" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12M9 12l8-6v12z"/></svg>
       </button>
-      <select class="select listen-model" id="modelSel" aria-label="Voice model"></select>
-      <select class="select listen-lang" id="langSel" aria-label="Language"></select>
-      <select class="select listen-voice" id="voiceSel" aria-label="Voice"></select>
-      <select class="select listen-rate" id="rateSel" aria-label="Speaking rate" title="Speaking rate. piperlite voices change duration without changing pitch; the nano voices shift pitch slightly.">
-        <option value="0.85">0.85×</option>
-        <option value="1" selected>1×</option>
-        <option value="1.15">1.15×</option>
-        <option value="1.3">1.3×</option>
-      </select>
-      <select class="select listen-pitch" id="pitchSel" aria-label="Voice character" title="Voice character. Deep lowers the pitch and keeps the duration; it is a DSP shift, not a different speaker.">
-        <option value="0.9">deep</option>
-        <option value="1" selected>natural</option>
-        <option value="1.08">bright</option>
-      </select>
+      <button class="chip voice-chip" id="voiceBtn" type="button" title="Voice — model, language, voice, speed, character" aria-haspopup="dialog">
+        <span id="voiceName">Voice</span> ▾
+      </button>
       <button class="chip" id="markBtn" type="button" title="Bookmark the sentence being read" hidden>☆ Bookmark</button>
       <button class="chip" id="wavBtn" type="button" title="Synthesize the whole page to one WAV file" hidden>WAV</button>
       <button class="icon-btn sm" id="studioBtn" type="button" title="Voice studio — models, voices, custom packs, benchmarks" aria-label="Voice studio">
@@ -455,6 +444,39 @@
 
 
 <!-- library: saved documents, bookmarks, search -->
+<dialog class="sheet" id="voicePane" aria-labelledby="voicePaneTitle">
+  <div class="sheet-head">
+    <h2 id="voicePaneTitle">Voice</h2>
+    <button class="icon-btn sm sheet-close" id="voicePaneClose" type="button" aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div class="studio-body">
+    <div class="voice-grid">
+      <label class="opt-label" for="modelSel">Model</label>
+      <select class="select listen-model" id="modelSel" aria-label="Voice model"></select>
+      <label class="opt-label" for="langSel">Language</label>
+      <select class="select listen-lang" id="langSel" aria-label="Language"></select>
+      <label class="opt-label" for="voiceSel">Voice</label>
+      <select class="select listen-voice" id="voiceSel" aria-label="Voice"></select>
+      <label class="opt-label" for="rateSel">Speed</label>
+      <select class="select listen-rate" id="rateSel" aria-label="Speaking rate" title="Speaking rate. piperlite voices change duration without changing pitch; the nano voices change duration too. Slow voices pause between sentences.">
+        <option value="0.85">0.85×</option>
+        <option value="1" selected>1×</option>
+        <option value="1.15">1.15×</option>
+        <option value="1.3">1.3×</option>
+      </select>
+      <label class="opt-label" for="pitchSel">Character</label>
+      <select class="select listen-pitch" id="pitchSel" aria-label="Voice character" title="Voice character. Deep lowers the pitch and keeps the duration; it is a DSP shift, not a different speaker.">
+        <option value="0.9">deep</option>
+        <option value="1" selected>natural</option>
+        <option value="1.08">bright</option>
+      </select>
+    </div>
+    <p class="sheet-note">Urdu and Arabic script always goes to the Urdu voice; Latin text uses the voice above. Voices measured slower than real time are replaced by heartnano-dsp on Play, because a slow voice runs the page dry and pauses between sentences. <button class="link-btn" id="voiceMore" type="button">Voice studio</button> has the measured sizes, licences and the least robotic voice.</p>
+  </div>
+</dialog>
+
 <dialog class="sheet wide" id="librarySheet" aria-labelledby="libraryTitle">
   <div class="sheet-head">
     <h2 id="libraryTitle">Library</h2>

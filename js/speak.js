@@ -457,6 +457,7 @@ export class Reader {
     const run = this.run;
     if (run) {
       run.stop = true;
+      if (run.watchdog) clearInterval(run.watchdog);
       for (const src of run.sources) { try { src.stop(); src.disconnect(); } catch {} }
       run.sources.length = 0;
       run.parts = null;
@@ -494,7 +495,21 @@ export class Reader {
     this.onState({ playing: true, stage: 'loading' });
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
     if (!clean) throw new Error('Nothing to read yet.');
-    const target = this.resolve(opts);
+    let target = this.resolve(opts);
+    // A voice measured slower than real time cannot fill a stream: chunk N+1 is
+    // synthesized while N plays, so the page runs dry and the gap is heard as a
+    // long pause. Rather than waiting it out, fall back to the fast voice that
+    // is already the default and say which one was replaced. The user's choice
+    // is not written back, so the next Play tries their voice again.
+    let switchedFrom = null;
+    if (target.model === 'sanotts' && target.voiceId !== 'heartnano-dsp') {
+      const slowRtf = Number(perfLabel(target.model, target.voiceId)?.rtf) || 0;
+      if (slowRtf > 0.7) {
+        switchedFrom = target.voiceId;
+        target = this.resolve({ ...opts, voice: 'heartnano-dsp', lengthScale: null });
+        opts = { ...opts, voice: 'heartnano-dsp', lengthScale: null };
+      }
+    }
     if (target.model === 'system') {
       this.playing = true;
       const r = this.synthesizeSystem(clean, target);
@@ -534,12 +549,34 @@ export class Reader {
       this.onState({ playing: true, blocked: true, warning: 'Audio needs one tap on the page — tap Play again or press space.' });
       const clear = () => { if (ctx.state === 'running') { ctx.removeEventListener('statechange', clear); this.onState({ playing: this.playing, resumed: true }); } };
       ctx.addEventListener('statechange', clear);
+    } else if (switchedFrom) {
+      const rtf = Number(perfLabel('sanotts', switchedFrom)?.rtf) || 0;
+      this.onState({
+        playing: true, stage: 'loading',
+        warning: `${switchedFrom} synthesizes at ${rtf.toFixed(1)}× real time on this device, which pauses between sentences — reading with heartnano-dsp instead.`,
+      });
     }
 
     // Resolve once the first sentence is scheduled so the UI can react; the
     // rest keeps going in the background and reports through onState.
+    // Wall-clock watchdog: a run that says it is playing but has not scheduled
+    // anything for two minutes is stuck, so it is stopped with a reason instead
+    // of leaving the UI "playing" and silent.
+    run.lastAt = now();
+    run.watchdog = setInterval(() => {
+      if (run.stop) return;
+      if (now() - run.lastAt > 120000) {
+        clearInterval(run.watchdog);
+        run.stop = true;
+        this.playing = false;
+        this.paused = false;
+        this.onState({ playing: false, error: 'Speech stalled for two minutes and was stopped. Try a faster voice.' });
+      }
+    }, 5000);
+
     const first = new Promise((resolve) => { run.onFirst = resolve; });
     this.playRun(run).catch((err) => {
+      if (run.watchdog) clearInterval(run.watchdog);
       if (run.stop) return;
       run.stop = true;
       this.playing = false;
@@ -593,6 +630,7 @@ export class Reader {
       if (!nativeRate) src.playbackRate.value = rate;
       const at = Math.max(ctx.currentTime + 0.03, nextAt);
       src.start(at);
+      run.lastAt = now();
       const spoken = buffer.duration / (nativeRate ? 1 : rate);
       nextAt = at + spoken + pauseAfter(text) / 1000;
       run.sources.push(src);
@@ -636,20 +674,43 @@ export class Reader {
       const ahead = nextAt - ctx.currentTime;
       if (ahead > this.limits.lookahead) await this.until(ctx, nextAt - this.limits.lookahead, run);
       else await sleep(0);
+      if (run.stalled || run.stop) return;
     }
 
     await this.until(ctx, nextAt, run);
-    if (run.stop) return;
+    if (run.watchdog) clearInterval(run.watchdog);
+    if (run.stop || run.stalled) return;
     this.playing = false;
     this.run = null;
     this.onState({ playing: false, done: true, seconds: played, ms: now() - run.start, ttfa: run.firstAt ? run.firstAt - run.start : null });
   }
 
   /** Wait until the audio clock reaches `t`, or the run is cancelled. */
+  /** Wake at the audio clock, but never sleep into a frozen clock. On a phone
+   *  the browser can suspend the context when the page is backgrounded or after
+   *  a long silence; `currentTime` then stops and a bare wait loops forever,
+   *  which is the page sitting "playing" for minutes with no sound. Every loop
+   *  checks the context, asks it to resume, and gives up on wall time if the
+   *  audio clock has not moved. */
   async until(ctx, t, run) {
+    const wallStart = now();
+    let lastAudio = ctx.currentTime;
     while (!run.stop) {
       const left = t - ctx.currentTime;
       if (left <= 0) return;
+      if (ctx.state !== 'running') { try { await ctx.resume(); } catch {} }
+      if (ctx.currentTime === lastAudio && now() - wallStart > 4000) {
+        // Four seconds of wall time with no audio clock movement: paused.
+        run.stalled = true;
+        this.playing = false;
+        this.paused = true;
+        this.onState({
+          playing: false, paused: true, stalled: true,
+          warning: 'The browser paused audio. Tap Resume to continue.',
+        });
+        return;
+      }
+      if (ctx.currentTime !== lastAudio) lastAudio = ctx.currentTime;
       await sleep(Math.min(120, Math.max(20, left * 1000)));
     }
   }

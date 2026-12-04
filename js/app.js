@@ -5,6 +5,7 @@ import { createStudio } from './studio.js';
 import { createLibrary, createAssistant, createReadingSheet, applyReadSettings, readSettings, bookmarkCurrent } from './workspace.js';
 import { saveDocument, documentToResult, getDocument } from './library.js';
 import { applyPronunciation, detectLanguage } from './langid.js';
+import { modelById } from './tts/models.js';
 import {
   BrowserEngine, LiteparseEngine, UrduOcrEngine, EndpointEngine, SampleEngine,
   detectDevice, recommendQuant, cacheInfo, clearCache, askPersistence,
@@ -49,6 +50,8 @@ const el = {
   librarySheet: $('#librarySheet'), libraryClose: $('#libraryClose'), librarySearch: $('#librarySearch'),
   cameraInput: $('#cameraInput'), scanBtn: $('#scanBtn'), readBar: $('#readBar'), rateSel: $('#rateSel'), pitchSel: $('#pitchSel'),
   firstRun: $('#firstRun'), firstRunClose: $('#firstRunClose'),
+  voiceBtn: $('#voiceBtn'), voiceName: $('#voiceName'), voicePane: $('#voicePane'),
+  voicePaneClose: $('#voicePaneClose'), voiceMore: $('#voiceMore'),
   assistantSheet: $('#assistantSheet'), assistantClose: $('#assistantClose'),
   readSheet: $('#readSheet'), readClose: $('#readClose'),
   endpointUrl: $('#endpointUrl'), endpointModel: $('#endpointModel'), endpointKey: $('#endpointKey'),
@@ -846,6 +849,19 @@ assistant = createAssistant({
 reading = createReadingSheet({ setStatus });
 applyReadSettings(S.reading);
 
+function voiceLabel() {
+  const sel = studio?.selection || {};
+  const m = modelById(sel.model);
+  const v = reader.voices(sel.model).find((x) => x.id === sel.voice);
+  const quality = v?.quality ? ` · ${v.quality.split(' · ')[0]}` : '';
+  el.voiceName.textContent = (v?.name || m?.name || 'Voice') + quality;
+}
+el.voiceBtn.addEventListener('click', () => { voiceLabel(); el.voicePane.showModal(); });
+el.voicePaneClose.addEventListener('click', () => el.voicePane.close());
+el.voiceMore.addEventListener('click', () => { el.voicePane.close(); studio?.open('voices'); });
+el.voicePane.addEventListener('click', (e) => { if (e.target === el.voicePane) el.voicePane.close(); });
+setInterval(voiceLabel, 1500);
+setTimeout(voiceLabel, 400);
 el.libraryBtn.addEventListener('click', () => library.open());
 el.assistantBtn.addEventListener('click', () => assistant.open('summary'));
 el.readBtn.addEventListener('click', () => reading.open());

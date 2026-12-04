@@ -399,7 +399,7 @@ export function toHtml(blocks) {
         out.push(`<${tag}${id} dir="auto">${b.items.map((it) => `<li>${esc(it.text)}</li>`).join('')}</${tag}>`);
         break;
       }
-      case 'table': out.push(`<div${id}>${htmlTable(b.rows)}</div>`); break;
+      case 'table': out.push(`<div class="tbl"${id}>${htmlTable(b.rows)}</div>`); break;
       case 'formula': out.push(`<div class="formula"${id}>${esc(b.text)}</div>`); break;
       case 'code': out.push(`<pre${id}><code>${esc(b.text)}</code></pre>`); break;
       case 'picture': out.push(`<figure${id}><div class="pic-ph">picture</div>${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ''}</figure>`); break;
