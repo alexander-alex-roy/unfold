@@ -1,7 +1,7 @@
 {
-  "name": "Docling Web",
-  "short_name": "Docling",
-  "description": "Turn any page into structured DocLang, in your browser.",
+  "name": "Unfold",
+  "short_name": "Unfold",
+  "description": "Turn any page into structured text and read it aloud, in your browser.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

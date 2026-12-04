@@ -6,7 +6,7 @@
    to keep multi-threaded inference there. Model weights are not cached here —
    transformers.js keeps them in its own cache and the app manages them. */
 
-const SHELL = 'docling-web-v2';
+const SHELL = 'unfold-v1';
 const ASSETS = [
   './',
   './index.html',
@@ -15,10 +15,21 @@ const ASSETS = [
   './js/doclang.js',
   './js/engines.js',
   './js/worker.js',
+  './js/liteparse-worker.js',
+  './js/ocr-urdu-worker.js',
+  './js/speak.js',
+  './js/tts-urdu.js',
+  './js/tts-worker.js',
+  './tts/espeak-ur.js',
+  './tts/espeak-ur.wasm',
+  './tts/nano.js',
+  './tts/nano.wasm',
+  './tts/phones.json',
   './samples/index.json',
   './samples/report.png',
   './samples/report.doclang',
   './samples/page1.png',
+  './samples/urdu.png',
   './manifest.webmanifest',
   './assets/icon.svg',
 ];

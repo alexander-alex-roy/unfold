@@ -1,4 +1,4 @@
-# Performance audit — Docling Web
+# Performance audit — Unfold
 
 Scope: this repository (a static site that runs Granite Docling in the browser) and its runtime
 (transformers.js 3.8.1 → ONNX Runtime Web, WebGPU EP / WASM EP).

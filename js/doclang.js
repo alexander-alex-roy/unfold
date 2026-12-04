@@ -390,13 +390,13 @@ export function toHtml(blocks) {
   for (const b of blocks) {
     const id = ` data-el="${b.id}"`;
     switch (b.kind) {
-      case 'title': out.push(`<h1${id}>${inlineHtml(b.nodes)}</h1>`); break;
-      case 'heading': { const n = Math.min(6, (+b.level || 1) + 1); out.push(`<h${n}${id}>${inlineHtml(b.nodes)}</h${n}>`); break; }
-      case 'text': out.push(`<p${id}>${inlineHtml(b.nodes)}</p>`); break;
+      case 'title': out.push(`<h1${id} dir="auto">${inlineHtml(b.nodes)}</h1>`); break;
+      case 'heading': { const n = Math.min(6, (+b.level || 1) + 1); out.push(`<h${n}${id} dir="auto">${inlineHtml(b.nodes)}</h${n}>`); break; }
+      case 'text': out.push(`<p${id} dir="auto">${inlineHtml(b.nodes)}</p>`); break;
       case 'ul':
       case 'ol': {
         const tag = b.kind;
-        out.push(`<${tag}${id}>${b.items.map((it) => `<li>${esc(it.text)}</li>`).join('')}</${tag}>`);
+        out.push(`<${tag}${id} dir="auto">${b.items.map((it) => `<li>${esc(it.text)}</li>`).join('')}</${tag}>`);
         break;
       }
       case 'table': out.push(`<div${id}>${htmlTable(b.rows)}</div>`); break;

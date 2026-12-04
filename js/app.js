@@ -1,8 +1,9 @@
 import { parseDocLang, toMarkdown, toHtml, toJson, stats, looksLikeDocLang } from './doclang.js';
+import { Reader, scriptOf } from './speak.js';
 import {
-  BrowserEngine, EndpointEngine, SampleEngine,
+  BrowserEngine, LiteparseEngine, UrduOcrEngine, EndpointEngine, SampleEngine,
   detectDevice, recommendQuant, cacheInfo, clearCache, askPersistence,
-  MODEL_MB, BROWSER_PROMPT, buildPrompt,
+  MODEL_MB, LITEPARSE_MB, BROWSER_PROMPT, buildPrompt,
 } from './engines.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -11,7 +12,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const S = {
   pages: [],
   cur: -1,
-  engine: 'browser',
+  engine: 'liteparse',
   tasks: new Set(),
   busy: false,
   view: 'overlay',
@@ -28,6 +29,8 @@ const el = {
   drop: $('#drop'), file: $('#fileInput'), pages: $('#pages'),
   engines: $('#engines'), browserOpts: $('#browserOpts'), endpointOpts: $('#endpointOpts'), sampleOpts: $('#sampleOpts'),
   quant: $('#quantSelect'), deviceNote: $('#deviceNote'),
+  scriptOpts: $('#scriptOpts'), scriptSelect: $('#scriptSelect'),
+  listenBar: $('#listenBar'), playBtn: $('#playBtn'), voiceSel: $('#voiceSel'), listenMeta: $('#listenMeta'),
   endpointUrl: $('#endpointUrl'), endpointModel: $('#endpointModel'), endpointKey: $('#endpointKey'),
   tasks: $('#tasks'), promptBlock: $('#promptBlock'), promptNote: $('#promptNote'), promptHint: $('#promptHint'),
   run: $('#runBtn'), runLabel: $('#runLabel'), status: $('#status'), bar: $('#progressBar i'),
@@ -209,8 +212,18 @@ $('#samples').addEventListener('click', async (e) => {
     await addImage(blob, 'Research paper', null);
     renderPages();
     selectPage(S.pages.length - 1);
-    setEngine('browser');
+    setEngine('liteparse');
     setStatus('Real page loaded. Run it, or try the example first.');
+    mobileTab('input');
+  } else if (card.dataset.page === 'urdu') {
+    const blob = await fetch('samples/urdu.png').then((r) => r.blob());
+    await addImage(blob, 'Urdu page', null);
+    renderPages();
+    selectPage(S.pages.length - 1);
+    setEngine('liteparse');
+    el.scriptSelect.value = 'urdu';
+    updateRunLabel();
+    setStatus('Urdu page loaded · Nastaliq is the hard case for small OCR models.');
     mobileTab('input');
   }
 });
@@ -220,6 +233,7 @@ $('#samples').addEventListener('click', async (e) => {
 function setEngine(name) {
   S.engine = name;
   $$('.engine').forEach((l) => { $('input', l).checked = l.dataset.engine === name; });
+  el.scriptOpts.hidden = name !== 'liteparse';
   el.browserOpts.hidden = name !== 'browser';
   el.endpointOpts.hidden = name !== 'endpoint';
   el.sampleOpts.hidden = name !== 'sample';
@@ -229,19 +243,26 @@ function setEngine(name) {
   el.promptHint.textContent = v2 ? 'V2 task prompts' : 'whole page';
   el.promptNote.textContent = v2
     ? 'Task prompts go straight into the DocLang request.'
-    : name === 'browser' ? 'The 258M browser model always converts the full page.' : 'Example output, fixed prompt.';
+    : name === 'browser' ? 'The 258M browser model always converts the full page.'
+    : name === 'liteparse' ? 'OCRia Nano reads the page directly — no prompt.'
+    : 'Example output, fixed prompt.';
   updateRunLabel();
 }
 
 el.engines.addEventListener('change', (e) => { if (e.target.name === 'engine') setEngine(e.target.value); });
 
 el.quant.addEventListener('change', () => { S.quant = el.quant.value; updateRunLabel(); });
+el.scriptSelect.addEventListener('change', updateRunLabel);
 
 function updateRunLabel() {
   if (S.busy) return;
   if (S.engine === 'browser' && !S.cached) {
     const q = S.quant === 'auto' ? 'q4' : S.quant;
     el.runLabel.textContent = `Download ${MODEL_MB[q] || 152} MB & run`;
+  } else if (S.engine === 'liteparse' && el.scriptSelect.value === 'urdu') {
+    el.runLabel.textContent = 'Run (Urdu OCR)';
+  } else if (S.engine === 'liteparse' && !S.liteReady) {
+    el.runLabel.textContent = `Download ${LITEPARSE_MB} MB & run`;
   } else el.runLabel.textContent = 'Run';
 }
 
@@ -297,6 +318,10 @@ el.storagePill.addEventListener('click', async () => {
 /* ── run ─────────────────────────────────────────────────── */
 
 function makeEngine() {
+  if (S.engine === 'liteparse') {
+    if (el.scriptSelect.value === 'urdu') return new UrduOcrEngine({ lang: 'urd' });
+    return new LiteparseEngine({ onProgress: onLiteProgress });
+  }
   if (S.engine === 'browser') {
     const engine = new BrowserEngine({
       quant: S.quant === 'auto' ? (S.device.webgpu ? 'q4f16' : 'q4') : S.quant,
@@ -313,6 +338,20 @@ function makeEngine() {
     });
   }
   return samples;
+}
+
+const LITE_STAGE = { wasm: 'Loading the parser', models: 'Downloading OCR models' };
+
+function onLiteProgress(msg) {
+  if (msg.type === 'progress') {
+    setProgress(0.1 + (msg.pct || 0) * 0.55);
+    setStatus(`${LITE_STAGE[msg.stage] || 'Preparing'}…`);
+    if (S.busy) el.runLabel.textContent = Math.round((msg.pct || 0) * 100) + '%';
+  } else if (msg.type === 'ready') {
+    S.liteReady = true;
+    setProgress(0.75);
+    setStatus('OCR models ready. Parsing…');
+  }
 }
 
 let loadStart = 0;
@@ -354,10 +393,13 @@ async function run() {
   el.panes.doclang.textContent = '';
   el.panes.json.textContent = '';
   el.stats.innerHTML = '';
+  reader.stop();
+  el.listenBar.hidden = true;
 
-  setBusy(true, S.engine === 'browser' && !S.cached ? 'Downloading…' : 'Parsing…');
-  setProgress(S.engine === 'browser' && !S.cached ? 0.02 : 0.25);
-  setStatus(S.engine === 'browser' && !S.cached ? 'First run: fetching the model once.' : 'Parsing…');
+  const cold = (S.engine === 'browser' && !S.cached) || (S.engine === 'liteparse' && !S.liteReady);
+  setBusy(true, cold ? 'Downloading…' : 'Parsing…');
+  setProgress(cold ? 0.02 : 0.25);
+  setStatus(cold ? 'First run: fetching the model once.' : 'Parsing…');
   loadStart = performance.now();
 
   let streamed = '';
@@ -385,22 +427,25 @@ async function run() {
       maxTokens: S.engine === 'endpoint' ? 8192 : 3072,
       onDelta: paint,
     });
+    const text = res.text ?? res.doclang ?? '';
     const ms = res.ms ?? performance.now() - loadStart;
-    el.panes.doclang.innerHTML = highlight(res.text);
-    applyResult(res.text, {
+    el.panes.doclang.innerHTML = highlight(text);
+    applyResult(text, {
       ms,
       tokens: res.tokens,
+      blocks: res.blocks,
       engine: S.engine,
       page: page.name,
       note: res.sample?.note,
     });
     setProgress(1);
-    setStatus(ms ? `Done · ${fmtDuration(ms)}${res.tokens ? ` · ${res.tokens} tokens` : ''}` : 'Done · example output');
+    const detail = res.tokens ? ` · ${res.tokens} tokens` : res.blocks ? ` · ${res.blocks} blocks` : '';
+    setStatus(ms ? `Done · ${fmtDuration(ms)}${detail}` : 'Done · example output');
   } catch (err) {
     console.error(err);
     setStatus(err.message || 'Something went wrong.', 'err');
     setProgress(0);
-    if (S.engine === 'browser') el.panes.doclang.textContent = String(err.stack || err.message || err);
+    if (S.engine === 'browser' || S.engine === 'liteparse') el.panes.doclang.textContent = String(err.stack || err.message || err);
   } finally {
     setBusy(false);
     updateRunLabel();
@@ -411,6 +456,65 @@ el.run.addEventListener('click', run);
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') run();
 });
+
+
+/* ── read aloud ──────────────────────────────────────────── */
+
+const reader = new Reader();
+let readText = '';
+
+function blockText(b) {
+  if (b.kind === 'table') return (b.rows || []).map((r) => r.map((c) => c.text || '').join(' ')).join('. ');
+  if (b.kind === 'ol' || b.kind === 'ul') return (b.items || []).map((i) => i.text).join('. ');
+  return b.text || '';
+}
+
+function docText(parsed) {
+  return (parsed?.blocks || [])
+    .map(blockText)
+    .filter((t) => t && t.trim())
+    .join('\n')
+    .replace(/[ \t]+/g, ' ');
+}
+
+function setupReader(parsed) {
+  readText = docText(parsed);
+  const enough = readText.replace(/\s/g, '').length > 24;
+  el.listenBar.hidden = !enough;
+  if (!enough) return;
+  const script = scriptOf(readText);
+  el.voiceSel.value = 'auto';
+  el.listenMeta.textContent = script === 'arabic'
+    ? 'Urdu detected · 443K voice, ~1.8 MB once'
+    : 'Read this page aloud';
+}
+
+reader.onState = (st) => {
+  el.playBtn.querySelector('.i-play').hidden = st.playing;
+  el.playBtn.querySelector('.i-stop').hidden = !st.playing;
+  el.playBtn.classList.toggle('busy', !!st.playing && st.stage === 'loading');
+  if (st.stage === 'loading') el.listenMeta.textContent = 'Loading the Urdu voice…';
+  else if (st.error) el.listenMeta.textContent = `Speech failed: ${st.error}`;
+  else if (st.system) el.listenMeta.innerHTML = `System voice · <b>${st.voice}</b>`;
+  else if (st.seconds) {
+    el.listenMeta.innerHTML =
+      `<b>${st.seconds.toFixed(1)} s</b> of audio in <b>${(st.ms / 1000).toFixed(2)} s</b>` +
+      ` · ${(1 / st.rtf).toFixed(0)}× real time · <a href="${st.download}" download="page.wav">WAV</a>`;
+  } else if (st.done) el.listenMeta.textContent = 'Finished.';
+};
+
+el.playBtn.addEventListener('click', async () => {
+  if (reader.playing) { reader.stop(); return; }
+  if (!readText) return;
+  try {
+    await reader.speak(readText, { prefer: el.voiceSel.value });
+  } catch (err) {
+    el.listenMeta.textContent = err.message || 'Speech failed.';
+    reader.onState({ playing: false });
+  }
+});
+
+el.voiceSel.addEventListener('change', () => { if (reader.playing) reader.stop(); });
 
 /* ── output ──────────────────────────────────────────────── */
 
@@ -437,6 +541,7 @@ function applyResult(text, meta) {
     el.panes.preview.innerHTML = toHtml(parsed.blocks);
   }
   el.panes.markdown.textContent = S.result.markdown;
+  setupReader(parsed);
   el.panes.json.textContent = toJson(parsed.blocks, {
     engine: meta.engine,
     page: meta.page,
@@ -599,8 +704,9 @@ nav.addEventListener('click', (e) => {
 
 $('#thumbReport').style.backgroundImage = "url('samples/report.png')";
 $('#thumbPaper').style.backgroundImage = "url('samples/page1.png')";
+$('#thumbUrdu').style.backgroundImage = "url('samples/urdu.png')";
 el.quant.value = 'auto';
-setEngine('browser');
+setEngine('liteparse');
 initDevice();
 applyZoom();
 

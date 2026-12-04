@@ -183,7 +183,142 @@ export class BrowserEngine {
   }
 }
 
-/* ── 2. endpoint engine ──────────────────────────────────── */
+/* ── 2. liteparse engine (OCRia-nano-1) ──────────────────── */
+
+export const LITEPARSE_MB = 54;
+
+export async function pagePng(page, maxSide = 2000) {
+  const bmp = await pageBitmap(page, maxSide);
+  const canvas = document.createElement('canvas');
+  canvas.width = bmp.width;
+  canvas.height = bmp.height;
+  canvas.getContext('2d').drawImage(bmp, 0, 0);
+  bmp.close?.();
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+  return blob.arrayBuffer();
+}
+
+export class LiteparseEngine {
+  constructor({ onProgress } = {}) {
+    this.onProgress = onProgress || (() => {});
+    this.worker = null;
+    this.ready = false;
+    this.loading = null;
+    this.job = null;
+  }
+
+  spawn() {
+    if (this.worker) return;
+    this.worker = new Worker(new URL('./liteparse-worker.js', import.meta.url), { type: 'module' });
+    this.worker.onmessage = (e) => this.handle(e.data);
+    this.worker.onerror = (e) => this.fail(e.message || 'Worker failed to start');
+  }
+
+  handle(msg) {
+    if (msg.type === 'progress' || msg.type === 'ready') {
+      this.onProgress(msg);
+      if (msg.type === 'ready') {
+        this.ready = true;
+        this._loadResolve?.(msg);
+        this._loadResolve = null;
+      }
+      return;
+    }
+    if (msg.type === 'error') {
+      this.fail(msg.message);
+      return;
+    }
+    if (msg.type === 'done' && this.job) {
+      const job = this.job;
+      this.job = null;
+      job.resolve(msg);
+    }
+  }
+
+  fail(message) {
+    const err = new Error(message);
+    this._loadReject?.(err);
+    this._loadReject = null;
+    this.job?.reject(err);
+    this.job = null;
+  }
+
+  load() {
+    if (this.ready) return Promise.resolve({ cached: true });
+    if (this.loading) return this.loading;
+    this.spawn();
+    this.loading = new Promise((resolve, reject) => {
+      this._loadResolve = resolve;
+      this._loadReject = reject;
+      this.worker.postMessage({ type: 'load' });
+    }).finally(() => { this.loading = null; });
+    return this.loading;
+  }
+
+  async run(page) {
+    await this.load();
+    const bytes = await pagePng(page);
+    return new Promise((resolve, reject) => {
+      this.job = { resolve, reject };
+      this.worker.postMessage({ type: 'run', bytes }, [bytes]);
+    });
+  }
+
+  dispose() {
+    this.worker?.postMessage({ type: 'dispose' });
+    this.worker?.terminate();
+    this.worker = null;
+    this.ready = false;
+  }
+}
+
+/* ── 2b. urdu OCR engine (Tesseract) ─────────────────────── */
+
+export class UrduOcrEngine {
+  constructor({ lang = 'urd', onProgress } = {}) {
+    this.lang = lang;
+    this.onProgress = onProgress || (() => {});
+    this.worker = null;
+    this.job = null;
+  }
+
+  spawn() {
+    if (this.worker) return;
+    this.worker = new Worker(new URL('./ocr-urdu-worker.js', import.meta.url));
+    this.worker.onmessage = (e) => {
+      const msg = e.data;
+      if (msg.type === 'error') { this.job?.reject(new Error(msg.message)); this.job = null; return; }
+      if (msg.type === 'done' && this.job) { const j = this.job; this.job = null; j.resolve(msg); }
+    };
+    this.worker.onerror = (e) => { this.job?.reject(new Error(e.message || 'OCR worker failed')); this.job = null; };
+  }
+
+  async load() { this.spawn(); }
+
+  async run(page) {
+    this.spawn();
+    const bmp = await createImageBitmap(page.blob || page.url);
+    const { width, height } = bmp;
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    canvas.getContext('2d').drawImage(bmp, 0, 0);
+    bmp.close?.();
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+    const bytes = await blob.arrayBuffer();
+    return new Promise((resolve, reject) => {
+      this.job = { resolve, reject };
+      this.worker.postMessage({ type: 'run', bytes, width, height, lang: this.lang }, [bytes]);
+    });
+  }
+
+  dispose() {
+    this.worker?.postMessage({ type: 'dispose' });
+    this.worker?.terminate();
+    this.worker = null;
+  }
+}
+
+/* ── 3. endpoint engine ──────────────────────────────────── */
 
 export class EndpointEngine {
   constructor({ baseUrl, model, apiKey }) {

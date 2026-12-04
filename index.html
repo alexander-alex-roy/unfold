@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Docling Web — any page into structured DocLang</title>
-<meta name="description" content="Turn a page image or PDF into structured DocLang, Markdown, HTML and JSON. The model runs in your browser, downloads once, and is saved on your device.">
+<title>Unfold — any page into text and voice</title>
+<meta name="description" content="Turn a photo or PDF of a page into structured text — Markdown, HTML, JSON — and hear it read aloud. Any script, including Urdu. Everything runs in your browser.">
 <meta name="theme-color" content="#f7f5f1">
 <link rel="stylesheet" href="css/app.css">
 <link rel="manifest" href="manifest.webmanifest">
@@ -20,8 +20,8 @@
       <path d="M10 23h6.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>
     </svg>
     <span class="brand-text">
-      <strong>Docling Web</strong>
-      <em>page → DocLang, on your device</em>
+      <strong>Unfold</strong>
+      <em>page → text and voice, on your device</em>
     </span>
   </a>
 
@@ -68,8 +68,19 @@
 
       <div class="engines" id="engines" role="radiogroup" aria-label="Inference engine">
 
+        <label class="engine" data-engine="liteparse">
+          <input type="radio" name="engine" value="liteparse" checked>
+          <span class="engine-body">
+            <span class="engine-row">
+              <span class="engine-name">LiteParse · OCRia Nano</span>
+              <span class="tag accent">8.1M · private</span>
+            </span>
+            <span class="engine-meta">Runs on CPU · ~54 MB once</span>
+          </span>
+        </label>
+
         <label class="engine" data-engine="browser">
-          <input type="radio" name="engine" value="browser" checked>
+          <input type="radio" name="engine" value="browser">
           <span class="engine-body">
             <span class="engine-row">
               <span class="engine-name">In this browser</span>
@@ -101,6 +112,17 @@
           </span>
         </label>
 
+      </div>
+
+      <div class="engine-opts" id="scriptOpts">
+        <div class="opt-row">
+          <span class="opt-label">Script</span>
+          <select id="scriptSelect" class="select">
+            <option value="auto">Latin — LiteParse OCRia</option>
+            <option value="urdu">Arabic script / Urdu — Tesseract</option>
+          </select>
+        </div>
+        <p class="opt-note">Nastaliq is hard for small models: 58% character error measured on a rendered Urdu page, 75% for the RTL recogniser. Printed Naskh does better. Latin pages are far more accurate.</p>
       </div>
 
       <div class="engine-opts" id="browserOpts">
@@ -185,9 +207,9 @@
 
     <div class="canvas-wrap" id="canvasWrap">
       <div class="empty" id="empty">
-        <p class="eyebrow">Granite Docling · DocLang</p>
+        <p class="eyebrow">OCR · layout · speech</p>
         <h1>Any page,<br><em>structured.</em></h1>
-        <p class="lede">Headings, paragraphs, tables, formulas and reading order — recovered from a single page image and returned as DocLang, Markdown, HTML or JSON.</p>
+        <p class="lede">Headings, paragraphs, tables, formulas and reading order — recovered from a single page image, returned as DocLang, Markdown, HTML or JSON, and read back to you in English or Urdu.</p>
         <div class="samples" id="samples">
           <button class="sample-card" data-sample="report" type="button">
             <span class="sample-thumb" id="thumbReport"></span>
@@ -198,6 +220,11 @@
             <span class="sample-thumb" id="thumbPaper"></span>
             <span class="sample-name">Research paper</span>
             <span class="sample-desc">two columns · formulas</span>
+          </button>
+          <button class="sample-card" data-page="urdu" type="button">
+            <span class="sample-thumb" id="thumbUrdu"></span>
+            <span class="sample-name">Urdu page</span>
+            <span class="sample-desc">Nastaliq · right to left</span>
           </button>
         </div>
         <p class="empty-foot">Nothing leaves your device. The first run downloads the model once, then it is cached here.</p>
@@ -227,6 +254,19 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v1.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>
         </button>
       </div>
+    </div>
+
+    <div class="listen" id="listenBar" hidden>
+      <button class="listen-play" id="playBtn" type="button" aria-label="Read this page aloud">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none"/></svg>
+        <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true" hidden><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <select class="select listen-voice" id="voiceSel" aria-label="Voice">
+        <option value="auto">Auto voice</option>
+        <option value="urdu">Urdu · Nano 443K</option>
+        <option value="system">System voice</option>
+      </select>
+      <span class="listen-meta" id="listenMeta">Read aloud</span>
     </div>
 
     <div class="out-body" id="outBody">
