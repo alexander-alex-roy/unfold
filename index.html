@@ -3,14 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Unfold — any page into text and voice</title>
-<meta name="description" content="Turn a photo or PDF of a page into structured text — Markdown, HTML, JSON — and hear it read aloud. Any script, including Urdu. Everything runs in your browser.">
-<meta name="theme-color" content="#f7f5f1">
+<title>Unfold — OCR any page into text and voice, in your browser</title>
+<meta name="description" content="Turn a photo, scan or PDF into structured text — Markdown, HTML, JSON, DocLang — and hear it read aloud in English or Urdu. Runs on your device, works offline, nothing is uploaded.">
+<link rel="canonical" href="https://alexander-alex-roy.github.io/unfold/">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131110" media="(prefers-color-scheme: dark)">
+
+<!-- social preview -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Unfold">
+<meta property="og:url" content="https://alexander-alex-roy.github.io/unfold/">
+<meta property="og:title" content="Unfold — any page into text and voice">
+<meta property="og:description" content="OCR and on-device speech for photos, scans and PDFs. Markdown, HTML, JSON and DocLang out; English and Urdu voices. No upload, no API key, offline after the first run.">
+<meta property="og:image" content="https://alexander-alex-roy.github.io/unfold/assets/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Unfold — any page into structured text and voice, on your device">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Unfold — any page into text and voice">
+<meta name="twitter:description" content="OCR and on-device speech for photos, scans and PDFs, including Urdu Nastaliq. Runs in the browser, offline after the first download.">
+<meta name="twitter:image" content="https://alexander-alex-roy.github.io/unfold/assets/social-card.png">
+<meta name="twitter:image:alt" content="Unfold — page to text and voice, on your device">
+
 <link rel="stylesheet" href="css/app.css">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7c6b'/%3E%3Cpath d='M10 9h8a5 5 0 0 1 0 10h-8z' fill='%23fffdf8'/%3E%3Cpath d='M10 22h6' stroke='%23fffdf8' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Unfold">
+<meta name="application-name" content="Unfold">
+<meta name="mobile-web-app-capable" content="yes">
+
+<!-- the only hosts the page talks to, and only for model weights -->
+<link rel="preconnect" href="https://huggingface.co" crossorigin>
+<link rel="preconnect" href="https://us.aws.cdn.hf.co" crossorigin>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Unfold",
+  "url": "https://alexander-alex-roy.github.io/unfold/",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Any (web browser)",
+  "browserRequirements": "WebAssembly with SIMD; WebGPU optional",
+  "description": "Turn a photo, scan or PDF of a page into structured text (DocLang, Markdown, HTML, JSON) and read it aloud with on-device neural voices, including Urdu. Nothing is uploaded.",
+  "image": "https://alexander-alex-roy.github.io/unfold/assets/social-card.png",
+  "screenshot": "https://alexander-alex-roy.github.io/unfold/assets/screenshot.png",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "featureList": [
+    "In-browser OCR and layout recovery",
+    "DocLang, Markdown, HTML and JSON export",
+    "Urdu Nastaliq OCR fallback with Tesseract",
+    "sanoTTS neural voices in 15 languages",
+    "443K-parameter Urdu voice",
+    "Offline after the first model download",
+    "Custom voice packs and voice profiles"
+  ],
+  "license": "https://github.com/alexander-alex-roy/unfold/blob/main/LICENSE",
+  "isAccessibleForFree": true
+}
+</script>
 </head>
 <body>
+<a class="skip" href="#mainContent">Skip to page content</a>
+<noscript>
+  <div class="prose" style="padding-top:18px">
+    <p><strong>Unfold needs JavaScript</strong> — the OCR and speech models run in your browser. Read
+    <a href="models.html">what the models are and what they cost</a> without it, or enable JavaScript to parse a page.</p>
+  </div>
+</noscript>
 
 <header class="topbar">
   <a class="brand" href="./">
@@ -26,6 +93,10 @@
   </a>
 
   <div class="topbar-actions">
+    <button class="pill install" id="installBtn" type="button" hidden title="Install Unfold as an app">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4"/><path d="M5 18h14"/></svg>
+      <span>Install</span>
+    </button>
     <button class="pill" id="storagePill" type="button" title="Model cache on this device">
       <span class="dot" id="storageDot"></span>
       <span id="storageLabel">Model not downloaded</span>
@@ -39,7 +110,7 @@
   </div>
 </header>
 
-<main class="app">
+<main class="app" id="mainContent">
 
   <!-- ───────────────────────────── controls ───────────────────────────── -->
   <aside class="panel left" id="leftPanel">
@@ -183,7 +254,7 @@
       </button>
       <div class="runbar-meta">
         <div class="bar" id="progressBar"><i></i></div>
-        <p class="status" id="status">Pick a page to start.</p>
+        <p class="status" id="status" role="status" aria-live="polite">Pick a page to start.</p>
       </div>
     </div>
   </aside>
@@ -344,6 +415,21 @@
   <p class="sheet-note"><sup>†</sup> Content 1 − NED pooled over 20,502 pages, from IBM's model cards. <sup>‡</sup> Depends on the device; WebGPU is 5–20× faster than WASM.</p>
   <p class="sheet-note">There is no WebGPU build of V2 500M yet — no ONNX export exists, and the architecture is not in transformers.js. The in-browser engine therefore runs Granite Docling 258M, the previous generation. Same DocLang-ish output, much lighter.</p>
 </dialog>
+
+<footer class="foot">
+  <nav aria-label="Project">
+    <a href="models.html">Models &amp; specs</a>
+    <a href="bench-tts.html">Voice benchmark</a>
+    <a href="https://github.com/alexander-alex-roy/unfold" target="_blank" rel="noopener">Source</a>
+    <a href="https://github.com/alexander-alex-roy/unfold/blob/main/LICENSES.md" target="_blank" rel="noopener">Licenses</a>
+  </nav>
+  <p>Runs on your device · nothing uploaded · offline after the first download · <a href="https://github.com/alexander-alex-roy/unfold/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a></p>
+</footer>
+
+<div class="toast" id="updateToast" role="status" hidden>
+  <span>A newer Unfold is ready.</span>
+  <button class="chip on" id="updateReload" type="button">Reload</button>
+</div>
 
 <script type="module" src="js/app.js"></script>
 </body>

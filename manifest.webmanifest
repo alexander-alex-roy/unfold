@@ -1,13 +1,31 @@
 {
-  "name": "Unfold",
+  "id": "./",
+  "name": "Unfold — page to text and voice",
   "short_name": "Unfold",
-  "description": "Turn any page into structured text and read it aloud, in your browser.",
-  "start_url": "./",
+  "description": "OCR any photo, scan or PDF into structured text, Markdown, HTML or JSON and hear it read aloud in English or Urdu. On your device, offline after the first download.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "./?source=pwa",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
   "background_color": "#f7f5f1",
   "theme_color": "#f7f5f1",
+  "categories": ["productivity", "utilities", "education"],
+  "prefer_related_applications": false,
   "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
     { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "screenshots": [
+    { "src": "assets/screenshot-wide.png", "sizes": "1280x1000", "type": "image/png", "form_factor": "wide", "label": "A parsed page with layout boxes, Markdown and speech controls" },
+    { "src": "assets/screenshot-narrow.png", "sizes": "640x500", "type": "image/png", "form_factor": "narrow", "label": "The same page on a phone" }
+  ],
+  "shortcuts": [
+    { "name": "Open a page", "short_name": "Open", "url": "./?action=upload", "description": "Pick a photo or PDF to unfold" },
+    { "name": "Voice studio", "short_name": "Voices", "url": "./?action=voices", "description": "Models, voices and benchmarks" }
   ]
 }

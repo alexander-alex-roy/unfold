@@ -67,8 +67,18 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     lang: 'all',
     busy: false,
     bench: [],
-    selected: { model: 'sanotts', voice: 'heartnano' },
+    selected: readSaved() || { model: 'sanotts', voice: 'heartnano', lang: null },
   };
+
+  function readSaved() {
+    try {
+      const v = JSON.parse(localStorage.getItem('unfold.voice') || 'null');
+      return v && typeof v === 'object' && v.model ? v : null;
+    } catch { return null; }
+  }
+  function saveChoice() {
+    try { localStorage.setItem('unfold.voice', JSON.stringify(state.selected)); } catch {}
+  }
 
   /* ── data ────────────────────────────────────────────────── */
 
@@ -166,6 +176,8 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
       <div class="studio-row">
         <button class="chip" id="studioPersist" type="button">Keep models on this device</button>
         <button class="chip" id="studioClear" type="button">Clear voice cache</button>
+        <a class="chip" href="models.html" target="_blank" rel="noopener">Models &amp; specs</a>
+        <a class="chip" href="bench-tts.html" target="_blank" rel="noopener">Benchmark page</a>
         <span class="opt-note" id="studioStoreNote">Runtime: ${mb1(RUNTIME_BYTES)} MB once, shared by every sanoTTS voice.</span>
       </div>`;
 
@@ -879,6 +891,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     state.selected = { model: ui.modelSel.value, voice: null, lang: null };
     populateLangs();
     populateVoices();
+    saveChoice();
     if (ui.sheet.open) render();
     onVoiceChanged?.(state.selected);
   });
@@ -886,6 +899,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     state.selected.lang = ui.langSel.value;
     state.selected.voice = null;
     populateVoices();
+    saveChoice();
     if (ui.sheet.open) render();
     onVoiceChanged?.(state.selected);
   });
@@ -925,6 +939,8 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     load,
     populateSelects,
     select,
+    get hasSavedChoice() { return !!readSaved(); },
+    get selection() { return state.selected; },
     state,
     async refreshStorage() {
       state.installed = await installedVoices(SANOTTS_VOICES);

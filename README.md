@@ -123,6 +123,10 @@ tts/sanotts/            sanoTTS runtime (G2P + piperlite + nano), WASM
 samples/                demo pages, a reference DocLang
 bench.html              OCR benchmark harness (see PERFORMANCE.md)
 bench-tts.html          voice benchmark + seven stress tests
+models.html             crawlable specs: engines, 28 voices, sizes, licenses
+offline.html            offline fallback for the service worker
+404.html                GitHub Pages not-found page
+robots.txt, sitemap.xml search-engine entry points
 tools/serve.py          dev server with COOP/COEP
 ```
 
@@ -143,6 +147,29 @@ Downloads are deduped by URL, resumable within the session with `Range`, and ver
 size and `sha256` in each voice's `meta.json` before use. An interrupted download is never written to
 the cache as if it were whole. The studio shows installed versus remote voices, per-voice size, the
 remaining storage estimate, and lets you unload a voice from memory without deleting its files.
+
+## Discoverability, sharing and install
+
+- **SEO** — `index.html` and `models.html` carry canonical URLs, one honest
+  description each, Open Graph and Twitter metadata pointing at
+  `assets/social-card.png`, and JSON-LD: `SoftwareApplication` on the app page,
+  `FAQPage` + `BreadcrumbList` on the specs page. `models.html` is the crawlable
+  answer to "what actually runs in this thing" — every number there is measured.
+  `robots.txt` and `sitemap.xml` name both pages.
+- **Social** — `assets/social-card.png` (1200×630) is a hand-composed card, not a
+  generated illustration; `og:image:alt` and `twitter:image:alt` describe it.
+- **PWA** — the manifest declares 192/512/maskable icons, two screenshots, two
+  shortcuts and `standalone` display. `beforeinstallprompt` shows an **Install**
+  button in the header; `appinstalled` hides it again. A service-worker update
+  surfaces as a small "Reload" toast instead of changing the app under you.
+  `offline.html` is the fallback when a navigation cannot be served, and the
+  shell's own assets are cached on first use.
+- **Mobile** — inputs are 16px under 700px so iOS does not zoom the page,
+  touch targets grow to 40–44px on coarse pointers, the run bar sits above the
+  bottom switcher with `env(safe-area-inset-bottom)`, and dialogs are capped at
+  `100dvh` with their own scroll area.
+- **Keyboard** — <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> previous
+  and next sentence, <kbd>Esc</kbd> stop, <kbd>⌘/Ctrl</kbd>+<kbd>Enter</kbd> run.
 
 ## Deploy
 

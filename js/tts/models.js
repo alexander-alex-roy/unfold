@@ -45,7 +45,7 @@ export const MODELS = Object.freeze([
     cloning: false,
     webgpu: false,
     wasm: true,
-    blurb: 'One 4.4 MB WebAssembly runtime (eSpeak NG phonemizer included), then 337 KB–9.1 MB per voice, cached on the device.',
+    blurb: 'One 3.8 MB WebAssembly runtime (eSpeak NG phonemizer included), then 337 KB–9.1 MB per voice, cached on the device.',
   },
   {
     id: 'urdu-nano',

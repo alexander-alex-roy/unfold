@@ -13,7 +13,7 @@
    the first time something actually asks for them (the fetch handler below),
    and transformers.js/our own voice cache keep weights in their own buckets. */
 
-const SHELL = 'unfold-v3';
+const SHELL = 'unfold-v4';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -37,7 +37,13 @@ const SHELL_ASSETS = [
   './js/tts/bench.js',
   './js/tts/perf.js',
   './manifest.webmanifest',
+  './models.html',
+  './offline.html',
   './assets/icon.svg',
+  './assets/icon-192.png',
+  './assets/icon-512.png',
+  './assets/maskable-512.png',
+  './assets/apple-touch-icon.png',
 ];
 
 /* Buckets this worker must never delete: transformers.js keeps its own, and
@@ -73,6 +79,14 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+/* The page asks for an immediate update when it shows the "newer Unfold"
+   notice. Old tabs are not killed: nothing is claimed here, the reload is the
+   user's click. */
+self.addEventListener('message', (e) => {
+  if (e.data?.type === 'skip-waiting') self.skipWaiting();
+  if (e.data?.type === 'version') e.source?.postMessage({ type: 'version', shell: SHELL, files: SHELL_ASSETS.length });
+});
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
@@ -90,11 +104,19 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(SHELL).then((c) => c.put('./index.html', copy)).catch(() => {});
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            // Key by the real path: caching /models.html under ./index.html
+            // used to make every later navigation serve the wrong page.
+            caches.open(SHELL).then((c) => c.put(req, copy)).catch(() => {});
+          }
           return isolated(res);
         })
-        .catch(() => caches.match('./index.html').then((hit) => hit || Response.error())),
+        .catch(async () => {
+          const hit = await caches.match(req);
+          if (hit) return isolated(hit);
+          return (await caches.match('./index.html')) || (await caches.match('./offline.html')) || Response.error();
+        }),
     );
     return;
   }

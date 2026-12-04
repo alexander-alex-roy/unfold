@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Unfold models — OCR engines, 28 neural voices, real sizes and licenses</title>
+<meta name="description" content="What runs inside Unfold: LiteParse OCRia Nano and Granite Docling OCR, 28 sanoTTS voices in 16 languages including Urdu, with measured parameter counts, download sizes, licenses and browser runtimes.">
+<link rel="canonical" href="https://alexander-alex-roy.github.io/unfold/models.html">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131110" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Unfold">
+<meta property="og:url" content="https://alexander-alex-roy.github.io/unfold/models.html">
+<meta property="og:title" content="Unfold models — OCR engines and 28 neural voices, by the numbers">
+<meta property="og:description" content="Real parameter counts, download sizes, runtimes and licenses for every OCR engine and voice in Unfold. No invented specifications.">
+<meta property="og:image" content="https://alexander-alex-roy.github.io/unfold/assets/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Unfold models — by the numbers">
+<meta name="twitter:description" content="OCR engines, 28 neural voices in 16 languages, measured sizes and licenses. Everything runs in the browser.">
+<meta name="twitter:image" content="https://alexander-alex-roy.github.io/unfold/assets/social-card.png">
+<link rel="stylesheet" href="css/app.css">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "Do the models run offline?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, after the first download. Weights are stored in the browser Cache API and reused with no network. The service worker caches the application shell; models you have not downloaded still need a connection once." } },
+    { "@type": "Question", "name": "Is any text or image uploaded?", "acceptedAnswer": { "@type": "Answer", "text": "No. OCR and speech run in your browser. The only network requests are for model weights and the application files themselves. The optional endpoint engine sends the page to a server you own, and only if you select it." } },
+    { "@type": "Question", "name": "Which model does Urdu use?", "acceptedAnswer": { "@type": "Answer", "text": "Urdu speech uses a 443,402-parameter neural voice at 24 kHz, stored as 1.6 MB of WebAssembly and weights. Urdu OCR falls back to Tesseract with the urd traineddata, because Nastaliq is hard for small recognisers." } },
+    { "@type": "Question", "name": "Can I add my own voice?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The voice studio imports sanoTTS/piperlite voice packs (meta.json plus a front blob and a decoder blob), verifies declared sizes and sha256 values, and keeps them on your device. Arbitrary ONNX files are inspected and reported honestly, not pretended to be runnable." } },
+    { "@type": "Question", "name": "How much memory does it need?", "acceptedAnswer": { "@type": "Answer", "text": "The smallest neural voice is 337 KB of weights and synthesizes faster than real time on a two-core device. OCR is the heavy part: about 54 MB for LiteParse or 385 MB for Granite Docling 258M, downloaded once. Unfold picks a performance tier from device signals and loads only one voice at a time on phones." } }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{ "@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+  { "@type": "ListItem", "position": 1, "name": "Unfold", "item": "https://alexander-alex-roy.github.io/unfold/" },
+  { "@type": "ListItem", "position": 2, "name": "Models", "item": "https://alexander-alex-roy.github.io/unfold/models.html" }
+] }
+</script>
+</head>
+<body>
+<header class="plain-header"><div class="inner">
+  <a class="brand" href="./"><strong>Unfold</strong></a>
+  <nav aria-label="Project"><a href="./">Open the app</a></nav>
+</div></header>
+
+<main class="prose">
+  <p class="crumbs"><a href="./">Unfold</a> / Models</p>
+  <h1>Models, voices, and what they actually cost</h1>
+  <p class="lede">Every number on this page was measured: file sizes from the Hugging Face or npm listing, parameter counts from the checkpoints' own shapes, and speeds from a real run in Chromium. Where something is an estimate or unavailable, it says so.</p>
+
+  <h2>OCR engines</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Engine</th><th>Model</th><th>Where it runs</th><th>Download</th><th>License</th></tr></thead>
+    <tbody>
+      <tr><th>LiteParse</th><td>OCRia Nano 8.1M + 17M layout net</td><td>CPU, in a Web Worker (WASM)</td><td>~54 MB once</td><td>Apache-2.0</td></tr>
+      <tr><th>In this browser</th><td>Granite Docling 258M, q4 / int8 / fp16</td><td>WebGPU, falling back to WASM</td><td>~385 MB once</td><td>Apache-2.0</td></tr>
+      <tr><th>Docling V2</th><td>granite-docling-v2-500m / 2B</td><td>Any OpenAI-compatible server you point it at</td><td>none in the tab</td><td>Apache-2.0</td></tr>
+      <tr><th>Urdu fallback</th><td>Tesseract.js + <code>urd</code> traineddata</td><td>CPU, in a worker</td><td>~2 MB</td><td>Apache-2.0</td></tr>
+    </tbody>
+  </table></div>
+  <p>Granite Docling V2 500M has no ONNX build and its architecture is not in transformers.js, so it cannot run in the tab today. Unfold says that in the interface rather than shipping a model it cannot load.</p>
+
+  <h2>Voices</h2>
+  <p>Speech is the <a href="https://github.com/Ampixa/sanoTTS">sanoTTS</a> WebAssembly runtime: one 3.8 MB runtime (eSpeak NG phonemizer included) shared by every neural voice, then one small voice at a time. Weights are fetched per voice on first use, verified against <code>meta.json</code>, and cached on the device.</p>
+<p class="meta">28 voices · 16 languages · 93.6 MB if you installed every one (nobody should)</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Voice</th><th>Language</th><th>Parameters</th><th>Weights</th><th>Download</th><th>Runtime</th></tr></thead>
+<tbody><tr><th>amy</th><td>English</td><td>1,454,284</td><td>f32</td><td>5.5 MB</td><td>piperlite</td></tr>
+<tr><th>arabic</th><td>Arabic</td><td>1,566,124</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>chinese</th><td>Chinese</td><td>1,499,481</td><td>f32</td><td>5.7 MB</td><td>piperlite</td></tr>
+<tr><th>czech-tiny</th><td>Czech</td><td>512,971</td><td>f16</td><td>1003 KB</td><td>piperlite</td></tr>
+<tr><th>czech</th><td>Czech</td><td>1,568,044</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>french</th><td>French</td><td>1,565,324</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>german-tiny</th><td>German</td><td>511,611</td><td>f16</td><td>1000 KB</td><td>piperlite</td></tr>
+<tr><th>german</th><td>German</td><td>1,565,324</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>heart</th><td>English</td><td>0</td><td>f32</td><td>8.7 MB</td><td>snt_nano</td></tr>
+<tr><th>heartnano</th><td>English</td><td>0</td><td>int8</td><td>337 KB</td><td>snt_nano</td></tr>
+<tr><th>hfc</th><td>English</td><td>1,834,380</td><td>f32</td><td>7.0 MB</td><td>piperlite</td></tr>
+<tr><th>hindi</th><td>Hindi</td><td>1,499,407</td><td>f32</td><td>5.7 MB</td><td>piperlite</td></tr>
+<tr><th>indonesian</th><td>Indonesian</td><td>1,562,124</td><td>f32</td><td>6.0 MB</td><td>piperlite</td></tr>
+<tr><th>italian-tiny</th><td>Italian</td><td>511,691</td><td>f16</td><td>1000 KB</td><td>piperlite</td></tr>
+<tr><th>italian</th><td>Italian</td><td>1,565,484</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>kristin</th><td>English</td><td>1,396,151</td><td>f32</td><td>5.3 MB</td><td>piperlite</td></tr>
+<tr><th>nepali</th><td>Nepali</td><td>1,474,771</td><td>f32</td><td>5.6 MB</td><td>piperlite</td></tr>
+<tr><th>portuguese-tiny</th><td>Portuguese</td><td>511,611</td><td>f16</td><td>1000 KB</td><td>piperlite</td></tr>
+<tr><th>portuguese</th><td>Portuguese</td><td>1,565,324</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>romanian-tiny</th><td>Romanian</td><td>511,531</td><td>f16</td><td>1000 KB</td><td>piperlite</td></tr>
+<tr><th>romanian</th><td>Romanian</td><td>1,565,164</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>russian-tiny</th><td>Russian</td><td>512,331</td><td>f16</td><td>1002 KB</td><td>piperlite</td></tr>
+<tr><th>russian</th><td>Russian</td><td>1,566,764</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>spanish-tiny</th><td>Spanish</td><td>510,411</td><td>f16</td><td>998 KB</td><td>piperlite</td></tr>
+<tr><th>spanish</th><td>Spanish</td><td>1,562,924</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>turkish-tiny</th><td>Turkish</td><td>510,091</td><td>f16</td><td>997 KB</td><td>piperlite</td></tr>
+<tr><th>turkish</th><td>Turkish</td><td>1,562,284</td><td>f16</td><td>3.0 MB</td><td>piperlite</td></tr>
+<tr><th>vietnamese</th><td>Vietnamese</td><td>1,565,484</td><td>f32</td><td>6.0 MB</td><td>piperlite</td></tr></tbody></table></div>
+  <p>Plus the Urdu voice: <strong>443,402 parameters</strong>, int8, 24 kHz, 1.6 MB of WASM plus weights, measured at RTF ≈ 0.07 on a two-core CPU. It speaks Urdu script only; English text routes to another voice automatically.</p>
+
+  <h2>Measured speed on a low-end machine</h2>
+  <p>Headless Chromium, 2 cores, 8 GB, no WebGPU, serving the repository locally. RTF is synthesis time divided by audio duration; below 1.0 is faster than real time. Your phone will differ — the voice studio measures and remembers your own numbers.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Voice</th><th>Params</th><th>Weights</th><th>RTF</th><th>Time to first audio</th></tr></thead>
+    <tbody>
+      <tr><th>heartnano</th><td>294,279</td><td>337 KB</td><td>0.05</td><td>~90 ms warm</td></tr>
+      <tr><th>heart</th><td>2,272,145</td><td>8.7 MB</td><td>0.16</td><td>~470 ms synth</td></tr>
+      <tr><th>urdu-nano</th><td>443,402</td><td>1.6 MB</td><td>0.07</td><td>~140 ms synth</td></tr>
+      <tr><th>amy</th><td>1,454,284</td><td>5.5 MB</td><td>2.34</td><td>slower than real time here</td></tr>
+      <tr><th>kristin</th><td>1,396,151</td><td>5.3 MB</td><td>2.35</td><td>slower than real time here</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The f32 Piper voices are honest about this: below one real-time factor is not a claim for every device. On phones the studio recommends the 337 KB int8 voice, keeps one voice resident, and streams sentence by sentence so playback starts in a few hundred milliseconds.</p>
+
+  <h2>Custom voice packs</h2>
+  <p>Unfold can import a voice pack in the sanoTTS/piperlite format: a <code>meta.json</code> describing architecture, precision, sample rate and the eSpeak voice, plus a front blob and a decoder blob. Every declared size and <code>sha256</code> is checked against the bytes before the pack is accepted; a truncated or mismatched pack is rejected with the reason. Packs live in IndexedDB and run on the same vendored runtime — no downloaded code is executed.</p>
+  <p>An arbitrary ONNX file is different. The studio reads it (IR version, opset, initializers, parameter count, inputs and outputs) and tells you what it would need: an ONNX Runtime Web build, the text frontend the graph was trained with, and a vocoder when the outputs are not audio. It does not pretend such a file can speak.</p>
+
+  <h2>Privacy and offline</h2>
+  <p>OCR and speech run on your device. Nothing is uploaded. Model weights and application files are the only network requests; after the first download the app works offline, and the service worker keeps the shell available with an offline page. The endpoint engine is opt-in and sends the page to a server you configure.</p>
+
+  <h2>Questions</h2>
+  <div class="card">
+    <h3>Do the models run offline?</h3>
+    <p>Yes, after the first download. Weights are stored in the browser Cache API and reused with no network.</p>
+    <h3>Is any text or image uploaded?</h3>
+    <p>No. Only model and application files are fetched, and only the optional endpoint engine sends a page anywhere — to your own server.</p>
+    <h3>Which model does Urdu use?</h3>
+    <p>Speech: a 443,402-parameter neural voice at 24 kHz (1.6 MB). OCR: Tesseract with the <code>urd</code> traineddata, because Nastaliq is hard for small recognisers.</p>
+    <h3>Can I add my own voice?</h3>
+    <p>Yes — import a sanoTTS/piperlite voice pack in the voice studio. It is verified, stored locally and reused offline.</p>
+    <h3>How much memory does it need?</h3>
+    <p>337 KB for the smallest voice, 54 MB for LiteParse OCR, 385 MB for Granite Docling 258M. Only one voice is kept in memory on phones.</p>
+  </div>
+
+  <p class="meta">Licenses: Unfold Apache-2.0 · sanoTTS runtime and voices GPL-3.0 · eSpeak NG GPL-3.0 · Urdu voice CC BY-NC 4.0 · Granite Docling and LiteParse Apache-2.0. Full list in <a href="https://github.com/alexander-alex-roy/unfold/blob/main/LICENSES.md">LICENSES.md</a>.</p>
+  <p><a class="chip on" href="./">Open Unfold</a> <a class="chip" href="bench-tts.html">Run the voice benchmark</a></p>
+</main>
+
+<footer class="foot">
+  <nav aria-label="Project">
+    <a href="./">App</a>
+    <a href="bench-tts.html">Voice benchmark</a>
+    <a href="https://github.com/alexander-alex-roy/unfold" target="_blank" rel="noopener">Source</a>
+  </nav>
+  <p>Runs on your device · nothing uploaded · offline after the first download</p>
+</footer>
+</body>
+</html>

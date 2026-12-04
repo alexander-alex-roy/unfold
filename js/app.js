@@ -35,7 +35,7 @@ const el = {
   listenBar: $('#listenBar'), playBtn: $('#playBtn'), stopBtn: $('#stopBtn'),
   prevBtn: $('#prevBtn'), nextBtn: $('#nextBtn'), wavBtn: $('#wavBtn'),
   modelSel: $('#modelSel'), langSel: $('#langSel'), voiceSel: $('#voiceSel'),
-  studioBtn: $('#studioBtn'), listenMeta: $('#listenMeta'),
+  studioBtn: $('#studioBtn'), listenMeta: $('#listenMeta'), installBtn: $('#installBtn'), updateToast: $('#updateToast'), updateReload: $('#updateReload'),
   endpointUrl: $('#endpointUrl'), endpointModel: $('#endpointModel'), endpointKey: $('#endpointKey'),
   tasks: $('#tasks'), promptBlock: $('#promptBlock'), promptNote: $('#promptNote'), promptHint: $('#promptHint'),
   run: $('#runBtn'), runLabel: $('#runLabel'), status: $('#status'), bar: $('#progressBar i'),
@@ -473,7 +473,17 @@ async function run() {
 
 el.run.addEventListener('click', run);
 document.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') run();
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { run(); return; }
+  // Escape always stops speech, even from a dialog or a text field: it is the
+  // one key a user reaches for when something is talking at them.
+  if (e.key === 'Escape' && (reader.playing || reader.paused)) { reader.stop(); return; }
+  const t = e.target;
+  if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (!el.listenBar.hidden) { e.preventDefault(); el.playBtn.click(); }
+  } else if (e.key === 'ArrowRight' && reader.run) { e.preventDefault(); reader.next(); }
+  else if (e.key === 'ArrowLeft' && reader.run) { e.preventDefault(); reader.prev(); }
 });
 
 
@@ -520,6 +530,19 @@ async function setupReader(parsed) {
     ? 'Urdu detected · 443K voice, 1.6 MB, offline'
     : 'Read this page aloud';
   if (!studio) return;
+  if (studio.hasSavedChoice) {
+    // Respect the voice the user picked last time, but say so when the page
+    // and the voice disagree: an English voice on Urdu text mispronounces it,
+    // and silence about that is worse than a sentence.
+    const sel = studio.selection;
+    const v = reader.voices(sel.model).find((x) => x.id === sel.voice);
+    if (v?.lang === 'ur' && script !== 'arabic') {
+      el.listenMeta.textContent = 'This page is Latin script but the saved voice is Urdu — pick another in Voices.';
+    } else if (v?.lang && v.lang !== 'ur' && script === 'arabic') {
+      el.listenMeta.textContent = `Urdu text, but the saved voice is ${v.langLabel || v.lang}. Pick an Urdu voice in Voices.`;
+    }
+    return;
+  }
   try {
     const pick = await reader.autoVoice(readText);
     studio.select(pick);
@@ -848,13 +871,59 @@ applyZoom();
    already send those headers (our dev server, Netlify) are isolated on the
    first load; static hosts like GitHub Pages are not, so we register the
    worker and reload once it takes control. */
+/* ── install, updates, connectivity ──────────────────────── */
+
+let installPrompt = null;
+
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  el.installBtn.hidden = false;
+});
+addEventListener('appinstalled', () => {
+  installPrompt = null;
+  el.installBtn.hidden = true;
+  setStatus('Unfold is installed — it opens offline from your home screen.');
+});
+el.installBtn.addEventListener('click', async () => {
+  if (!installPrompt) { setStatus('Install from your browser menu: “Add to Home screen”.'); return; }
+  await installPrompt.prompt();
+  const { outcome } = await installPrompt.userChoice.catch(() => ({ outcome: 'dismissed' }));
+  installPrompt = null;
+  el.installBtn.hidden = true;
+  if (outcome === 'dismissed') setStatus('Installation dismissed. The app still works in a tab.');
+});
+
+addEventListener('offline', () => setStatus('Offline — cached models and voices still work.'));
+addEventListener('online', () => setStatus('Back online.'));
+
+const offerUpdate = (registration) => {
+  if (!registration?.waiting) return;
+  el.updateToast.hidden = false;
+  el.updateReload.onclick = () => {
+    el.updateReload.disabled = true;
+    registration.waiting.postMessage({ type: 'skip-waiting' });
+  };
+};
+
 if ('serviceWorker' in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register('sw.js', { scope: './' }).then(() => {
-    if (crossOriginIsolated || navigator.serviceWorker.controller) return;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (sessionStorage.getItem('dw.reloaded') === '1') return;
-      sessionStorage.setItem('dw.reloaded', '1');
-      location.reload();
+  navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then((registration) => {
+    // first-load isolation: the workers set COOP/COEP, so the first visit
+    // needs one reload once the service worker takes control.
+    if (!crossOriginIsolated && !navigator.serviceWorker.controller) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (sessionStorage.getItem('dw.reloaded') === '1') return;
+        sessionStorage.setItem('dw.reloaded', '1');
+        location.reload();
+      });
+    }
+    offerUpdate(registration);
+    registration.addEventListener('updatefound', () => {
+      const next = registration.installing;
+      next?.addEventListener('statechange', () => {
+        if (next.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(registration);
+      });
     });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) registration.update().catch(() => {}); });
   }).catch(() => {});
 }
