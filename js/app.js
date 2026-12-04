@@ -2,6 +2,9 @@ import { parseDocLang, toMarkdown, toHtml, toJson, stats, looksLikeDocLang } fro
 import { highlight, StreamView } from './highlight.js';
 import { Reader, scriptOf } from './speak.js';
 import { createStudio } from './studio.js';
+import { createLibrary, createAssistant, createReadingSheet, applyReadSettings, readSettings, bookmarkCurrent } from './workspace.js';
+import { saveDocument, documentToResult, getDocument } from './library.js';
+import { applyPronunciation, detectLanguage } from './langid.js';
 import {
   BrowserEngine, LiteparseEngine, UrduOcrEngine, EndpointEngine, SampleEngine,
   detectDevice, recommendQuant, cacheInfo, clearCache, askPersistence,
@@ -25,6 +28,12 @@ const S = {
   device: { webgpu: false, cores: 4, mem: 0 },
   quant: 'auto',
   cached: false,
+  docId: null,
+  docName: '',
+  resumeAt: null,
+  lastSentence: 0,
+  blockIndex: [],
+  reading: readSettings(),
 };
 
 const el = {
@@ -36,6 +45,12 @@ const el = {
   prevBtn: $('#prevBtn'), nextBtn: $('#nextBtn'), wavBtn: $('#wavBtn'),
   modelSel: $('#modelSel'), langSel: $('#langSel'), voiceSel: $('#voiceSel'),
   studioBtn: $('#studioBtn'), listenMeta: $('#listenMeta'), installBtn: $('#installBtn'), updateToast: $('#updateToast'), updateReload: $('#updateReload'),
+  libraryBtn: $('#libraryBtn'), assistantBtn: $('#assistantBtn'), readBtn: $('#readBtn'), markBtn: $('#markBtn'),
+  librarySheet: $('#librarySheet'), libraryClose: $('#libraryClose'), librarySearch: $('#librarySearch'),
+  cameraInput: $('#cameraInput'), scanBtn: $('#scanBtn'), readBar: $('#readBar'),
+  firstRun: $('#firstRun'), firstRunClose: $('#firstRunClose'),
+  assistantSheet: $('#assistantSheet'), assistantClose: $('#assistantClose'),
+  readSheet: $('#readSheet'), readClose: $('#readClose'),
   endpointUrl: $('#endpointUrl'), endpointModel: $('#endpointModel'), endpointKey: $('#endpointKey'),
   tasks: $('#tasks'), promptBlock: $('#promptBlock'), promptNote: $('#promptNote'), promptHint: $('#promptHint'),
   run: $('#runBtn'), runLabel: $('#runLabel'), status: $('#status'), bar: $('#progressBar i'),
@@ -195,6 +210,10 @@ async function ingest(files) {
 }
 
 el.drop.addEventListener('click', () => el.file.click());
+if (!localStorage.getItem('unfold.onboard.v1')) el.firstRun.hidden = false;
+el.firstRunClose.addEventListener('click', () => { el.firstRun.hidden = true; localStorage.setItem('unfold.onboard.v1', '1'); });
+el.scanBtn.addEventListener('click', () => el.cameraInput.click());
+el.cameraInput.addEventListener('change', () => { if (el.cameraInput.files?.length) ingest(el.cameraInput.files); el.cameraInput.value = ''; });
 el.file.addEventListener('change', () => { ingest(el.file.files); el.file.value = ''; });
 ['dragenter', 'dragover'].forEach((ev) => el.drop.addEventListener(ev, (e) => { e.preventDefault(); el.drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((ev) => el.drop.addEventListener(ev, (e) => { e.preventDefault(); el.drop.classList.remove('over'); }));
@@ -517,11 +536,37 @@ function setPlayIcon(mode) {
   const nav = mode === 'playing' || mode === 'paused';
   el.prevBtn.hidden = !nav;
   el.nextBtn.hidden = !nav;
+  el.markBtn.hidden = !nav;
   el.playBtn.setAttribute('aria-label', mode === 'playing' ? 'Pause' : mode === 'paused' ? 'Resume' : 'Read this page aloud');
+}
+
+const normKey = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+function blockIndexFor(parsed) {
+  // Chunk → block lookup for speech highlighting. The reader splits text its
+  // own way; matching the first few words of the spoken chunk against each
+  // block is robust to that difference and costs one pass per page.
+  return (parsed?.blocks || []).map((b) => ({
+    id: b.id,
+    kind: b.kind,
+    text: normKey(blockText(b)),
+  })).filter((b) => b.text);
+}
+
+function blockForChunk(text) {
+  const key = normKey(text).split(' ').filter(Boolean).slice(0, 6).join(' ');
+  if (!key) return null;
+  let best = null;
+  for (const b of S.blockIndex) {
+    if (b.text.includes(key)) { best = b; break; }
+    if (!best && b.text.includes(key.split(' ').slice(0, 3).join(' '))) best = b;
+  }
+  return best;
 }
 
 async function setupReader(parsed) {
   readText = docText(parsed);
+  S.blockIndex = blockIndexFor(parsed);
   const enough = readText.replace(/\s/g, '').length > 24;
   el.listenBar.hidden = !enough;
   if (!enough) return;
@@ -555,6 +600,24 @@ reader.onState = (st) => {
   else if (st.paused) setPlayIcon('paused');
   else setPlayIcon('idle');
 
+  if (st.system && Number.isFinite(st.charIndex)) {
+    const before = readText.slice(0, st.charIndex);
+    S.lastSentence = (before.match(/[.!?۔؟]+\s|[.!?۔؟]+$/g) || []).length;
+  }
+  if (st.text && st.sentence !== undefined) {
+    S.lastSentence = st.sentence;
+    if (el.readBar && st.sentences) el.readBar.style.transform = `scaleX(${Math.min(1, (st.sentence + 1) / st.sentences)})`;
+    const block = blockForChunk(st.text);
+    if (block) {
+      hl(S.currentBlock, false);
+      S.currentBlock = block.id;
+      hl(block.id, true);
+      const node = $(`[data-el="${block.id}"]`, el.panes.preview);
+      if (node && !node.classList.contains('in-view')) node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      S.currentBlockNode = node;
+    }
+    persistPosition();
+  }
   if (st.stage === 'loading') el.listenMeta.textContent = 'Loading the voice…';
   else if (st.warning) el.listenMeta.textContent = st.warning;
   else if (st.error) el.listenMeta.textContent = `Speech failed: ${st.error}`;
@@ -582,14 +645,28 @@ el.playBtn.addEventListener('click', async () => {
   }
   try {
     const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heartnano' };
-    await reader.speak(readText, { model, voice });
+    const from = S.resumeAt;
+    S.resumeAt = null;
+    // A pronunciation correction is a whole-word substitution, applied after
+    // the text is final and before the phonemizer sees it.
+    const spoken = applyPronunciation(readText);
+    const settings = reading?.settings?.() || S.reading;
+    const route = settings.mixedRoute === false ? null : (chunk) => {
+      const lang = detectLanguage(chunk).lang;
+      if (lang === 'ur' || lang === 'ar' || lang === 'fa') {
+        return model === 'urdu-nano' ? null : { model: 'urdu-nano', voice: 'urdu-nano' };
+      }
+      if (model === 'urdu-nano') return { model: 'sanotts', voice: 'heartnano' };
+      return null;
+    };
+    await reader.speak(spoken, { model, voice, from: from ?? 0, route });
   } catch (err) {
     el.listenMeta.textContent = err.message || 'Speech failed.';
     reader.onState({ playing: false });
   }
 });
 
-el.stopBtn.addEventListener('click', () => reader.stop());
+el.stopBtn.addEventListener('click', () => { reader.stop(); if (el.readBar) el.readBar.style.transform = 'scaleX(0)'; });
 el.prevBtn.addEventListener('click', () => reader.prev());
 el.nextBtn.addEventListener('click', () => reader.next());
 
@@ -622,9 +699,134 @@ studio = createStudio({
   onVoiceChanged: () => { if (reader.playing) reader.stop(); },
 });
 
-/* A small handle for the benchmark pages, the stress tests and the console.
-   It exposes the same objects the UI uses — no second code path. */
-window.unfold = { reader, studio, run, get text() { return readText; } };
+/* ── workspace: library, assistant, reading ──────────────── */
+
+let library = null;
+let assistant = null;
+let reading = null;
+
+function persistPosition() {
+  if (!library || !S.docId) return;
+  clearTimeout(persistPosition.t);
+  persistPosition.t = setTimeout(() => {
+    if (S.docId) library.rememberPosition(S.docId, { sentence: S.lastSentence, total: reader.run?.sentences?.length || null });
+  }, 700);
+}
+
+async function autosave(text, meta) {
+  if (!text || !text.trim()) return null;
+  try {
+    const { doc, created } = await saveDocument({
+      id: S.docId, name: S.docName || meta?.page || 'Untitled page',
+      text, engine: meta?.engine || S.engine, meta: { page: meta?.page, ms: meta?.ms },
+    });
+    S.docId = doc.id;
+    S.docName = doc.name;
+    if (created) setStatus(`Saved “${doc.name}” to your library.`);
+    library?.refresh().catch(() => {});
+    return doc;
+  } catch (err) {
+    setStatus(err.message || 'Could not save to the library.', 'err');
+    return null;
+  }
+}
+
+/** The block id holding sentence `index` of the open document. */
+function sentenceBlockAt(index) {
+  if (!S.parsed) return null;
+  let n = 0;
+  for (const b of S.parsed.blocks || []) {
+    const text = blockText(b);
+    const count = (text.match(/[.!?۔؟]+\s|[.!?۔؟]+$/g) || []).length || (text.trim() ? 1 : 0);
+    if (index < n + count) return b.id;
+    n += count;
+  }
+  return null;
+}
+
+function currentSentenceText() {
+  return String(reader?.run?.sentences?.[S.lastSentence] || readText.split(/(?<=[.!?۔؟])\s+/)[S.lastSentence] || '');
+}
+
+async function openDocument(doc, { sentence = null } = {}) {
+  S.docId = doc.id;
+  S.docName = doc.name;
+  S.resumeAt = sentence ?? doc.position?.sentence ?? null;
+  applyResult(doc.text, { engine: doc.engine, page: doc.name, ms: 0, library: true }, { skipSave: true });
+  const at = S.resumeAt;
+  if (at != null && at > 0) {
+    const block = sentenceBlockAt(at);
+    if (block) {
+      hl(S.currentBlock, false);
+      S.currentBlock = block;
+      hl(block, true);
+      $(`[data-el="${block}"]`, el.panes.preview)?.scrollIntoView({ block: 'center' });
+    }
+    setStatus(`“${doc.name}” · resume at sentence ${at + 1}. Press play to continue, or read from the top.`);
+  } else {
+    setStatus(`“${doc.name}” opened from your library.`);
+  }
+}
+
+async function openDocById(id, sentence = null) {
+  const doc = await getDocument(id);
+  if (!doc) { setStatus('That document is not on this device any more.', 'err'); return; }
+  await openDocument(doc, { sentence });
+}
+
+async function sharedTextDocument(text, title = 'Shared text') {
+  if (!text || !text.trim()) return;
+  const doclang = String(text).split(/\n{2,}/).map((p) => `<text>${p.replace(/</g, '&lt;')}</text>`).join('\n');
+  const { doc } = await saveDocument({ name: title, text: doclang, engine: 'text', meta: { shared: true }, collection: 'Imported' });
+  await openDocument(doc);
+}
+
+library = createLibrary({ openDocument, getDocId: () => S.docId, setStatus });
+assistant = createAssistant({
+  getParsed: () => S.parsed,
+  getMeta: () => S.result?.meta,
+  setStatus,
+  copy: async (t) => { await navigator.clipboard.writeText(t); setStatus('Copied.'); },
+});
+reading = createReadingSheet({ setStatus });
+applyReadSettings(S.reading);
+
+el.libraryBtn.addEventListener('click', () => library.open());
+el.assistantBtn.addEventListener('click', () => assistant.open('summary'));
+el.readBtn.addEventListener('click', () => reading.open());
+el.markBtn.addEventListener('click', async () => {
+  try {
+    const text = currentSentenceText();
+    const block = text ? blockForChunk(text) : null;
+    await bookmarkCurrent({ docId: S.docId, sentence: S.lastSentence, text, blockId: block?.id || null });
+    setStatus(`Bookmarked sentence ${S.lastSentence + 1}.`);
+    library.refresh().catch(() => {});
+  } catch (err) { setStatus(err.message, 'err'); }
+});
+
+/* PWA entry points: a shared text, a library id, or files opened from the OS
+   file manager. All three land in the same reader and work offline. */
+const params = new URLSearchParams(location.search);
+if (params.get('doc')) openDocById(params.get('doc')).catch((e) => setStatus(e.message, 'err'));
+if (params.get('text')) sharedTextDocument(params.get('text'), params.get('title') || 'Shared text').catch((e) => setStatus(e.message, 'err'));
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(async ({ files }) => {
+    if (!files?.length) return;
+    try {
+      const list = await Promise.all(files.map((h) => h.getFile()));
+      await ingest(list);
+    } catch (err) { setStatus(err.message || 'Could not open that file.', 'err'); }
+  });
+}
+
+window.unfold = {
+  reader, studio, run, openDocById, sharedTextDocument,
+  get text() { return readText; },
+  get docId() { return S.docId; },
+  get parsed() { return S.parsed; },
+  get library() { return library; },
+  get assistant() { return assistant; },
+};
 studio.load().then(() => studio.populateSelects()).catch((err) => {
   console.warn('voice studio:', err);
 });
@@ -632,7 +834,7 @@ setPlayIcon('idle');
 
 /* ── output ──────────────────────────────────────────────── */
 
-function applyResult(text, meta) {
+function applyResult(text, meta, { skipSave = false } = {}) {
   if (!text || !text.trim()) {
     setStatus('The model returned an empty page.', 'err');
     return;
@@ -646,6 +848,10 @@ function applyResult(text, meta) {
     el.panes.preview.innerHTML = '<div class="placeholder"><p>This does not look like DocLang.</p><p class="muted">The model replied with something else — check the DocLang tab.</p></div>';
   } else {
     el.panes.preview.innerHTML = toHtml(parsed.blocks);
+    const lang = detectLanguage(text);
+    const rtl = lang.script === 'arabic' || lang.lang === 'ur' || lang.lang === 'ar' || lang.lang === 'fa';
+    el.panes.preview.dir = rtl ? 'rtl' : 'ltr';
+    el.panes.preview.lang = lang.lang === 'ur' ? 'ur' : lang.lang === 'ar' ? 'ar' : lang.lang === 'fa' ? 'fa' : 'en';
   }
   hlIndex = null;
   setupReader(parsed);
@@ -662,6 +868,13 @@ function applyResult(text, meta) {
   setTab('preview');
   el.wrap.scrollTop = 0;
   mobileTab('output');
+  assistant?.refresh?.();
+  if (!skipSave) {
+    S.docName = meta.page || S.docName || 'Untitled page';
+    S.resumeAt = null;
+    S.lastSentence = 0;
+    autosave(text, meta);
+  }
 }
 
 function renderOverlay(blocks) {

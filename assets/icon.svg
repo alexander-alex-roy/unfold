@@ -1,5 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Unfold">
+  <title>Unfold</title>
   <rect width="64" height="64" rx="14" fill="#0d7263"/>
-  <path d="M20 16h15a10.5 10.5 0 0 1 0 21H20z" fill="#fffdf8"/>
-  <path d="M20 45h13" stroke="#fffdf8" stroke-width="4.5" stroke-linecap="round" opacity=".6"/>
+  <path d="M22 12h13.6L46.4 22.8V48a4 4 0 0 1-4 4H22a4 4 0 0 1-4-4V16a4 4 0 0 1 4-4Z" fill="#fffdf8"/>
+  <path d="M35.6 12.2 46.2 22.8H38a2.4 2.4 0 0 1-2.4-2.4Z" fill="#8fe3d0"/>
+  <path d="M24 31.6h16M24 38.6h11.4" stroke="#0d7263" stroke-width="3.2" stroke-linecap="round" opacity=".34"/>
 </svg>

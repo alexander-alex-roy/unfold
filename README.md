@@ -95,6 +95,81 @@ so the app says so instead of offering a fake clone button.
 Urdu is CC BY-NC 4.0 (non-commercial); eSpeak NG and the sanoTTS runtime/voices are GPLv3. See
 `LICENSES.md`.
 
+## Library and reading assistant
+
+Every parse is saved to a local library: text, Markdown, language, engine, word count, reading time,
+metadata, bookmarks, notes and the last spoken sentence. IndexedDB (`unfold-library`, ~4 KB for a
+one-page sample), content-addressed with FNV-1a so re-parsing the same page updates instead of
+duplicating. Weights stay in the Cache API; the database only holds text.
+
+- Search across extracted text, filter by collection, rename, move, duplicate, delete, and export or
+  import the whole library as one `unfold.library` v1 JSON file. Import is validated and tolerant
+  per entry (500 docs max); nothing is sent anywhere.
+- Open a document from the library and it resumes where the voice stopped, with the block highlighted.
+  `☆ Bookmark` during playback saves the sentence; bookmarks are listed under each document card.
+- `?doc=<id>`, `?text=…&title=…`, `file_handlers` for images/PDFs/text, and a `share_target` for GET
+  shares. Opening a file from the OS or sharing text opens the same reader offline.
+
+The assistant is **extractive and local**, in `js/assistant.js`: it sees the DocLang blocks, not pixels.
+
+| Tab | What it does | How |
+| --- | --- | --- |
+| Summary | 2–5 of the page's own sentences | TF scoring, early-position and heading boosts, Jaccard dedupe → coverage |
+| Key points | terse bullets | sentence score, connectives stripped, parentheticals dropped |
+| Outline | heading tree with level recovered from box size/kind | DocTags |
+| Entities | dates, money, numbers, URLs, emails, names | regex + capitalisation heuristics |
+| Definitions | "X is/means/refers to" | explicit patterns only, never invented |
+| Study notes | vocabulary with context, definitions, entities, outline, summary | frequency + context |
+| Classify | invoice, receipt, form, letter, research paper, report, slides, notes, document | keyword scoring |
+
+The **Ask** box is retrieval, not generation: it scores sentences by IDF over query terms, returns
+the best one with a confidence and quotes it, and says *"I could not find an answer"* with a reason
+when nothing supports one — a retrieval system that always answers is a liar. Summaries and answers
+are labelled extractive in the UI. The "adapt" path (abstractive rewrite) is the only one that would
+need a model, and Unfold does not ship one; the panel says so rather than silently calling a cloud API.
+
+## Languages, script and speech routing
+
+`js/langid.js` identifies the language offline from script and stop-words, and never by first match:
+Urdu-only letters (ٹ ڈ ڑ ں ے ھ ۂ ۓ), Arabic-only (ي ك ة ى), Persian-only (پ چ ژ گ), plus Urdu, Arabic,
+Persian and English function-word sets and a Roman-Urdu word list. It returns
+`{lang, script, confidence, evidence, mixed}` — for mixed pages, script is `mixed` and the page keeps a
+LTR layout, while sentences are routed individually.
+
+With **Mixed-language voices** on (default), each spoken sentence is detected separately: Arabic-script
+runs go to the Urdu voice, Latin runs to the selected voice. A page that is English with one Urdu
+paragraph is read correctly instead of being fed to the wrong phonemizer. Urdu-only pages set
+`dir="rtl"` and right-align the document (CSS `.pane.paper[dir="rtl"]`), with table alignment and list
+indent corrected.
+
+The pronunciation dictionary (`unfold.pronounce.v1`, in the Reading sheet) applies whole-word
+substitutions after parsing and before the phonemizer, so "Unfold" can be heard as "un fold" without
+touching the text. Custom words are matched as whole words only, case-insensitively.
+
+## Accessibility and reading settings
+
+Reading sheet: type size (13–22 px), line height (1.3–2.2), letter spacing, column width, focus mode
+(dims everything except the spoken block), dyslexia-friendly spacing (wider words/letters, larger
+leading, spacing fonts), and high contrast (light and dark overrides). Choices persist in
+`unfold.reading.v1` and are applied before the first paint of the text.
+
+Keyboard: `Space` play/pause, `←`/`→` previous/next sentence, `Esc` stop, `?` sheet of shortcuts,
+`L` library, `A` assistant. Blocks are reachable with `Tab` and speakable with `Enter` (they are
+buttons). Dialogs are `<dialog>` with `aria-labelledby`, the listen status is `aria-live="polite"`,
+touch targets are 40–44 px on phones, inputs are 16 px on mobile so iOS does not zoom, and dialogs use
+`100dvh` with safe-area padding. `prefers-reduced-motion` is respected. Camera capture is a separate
+`capture="environment"` input with a visible "Scan with camera" button, so a phone opens the camera and
+a desktop opens the file picker — progressive enhancement, not a fake button.
+
+## Privacy
+
+OCR, TTS, the library, the assistant and language detection run in the tab. The network is used only to
+fetch engine/voice weights the first time you use them (Cache API, sha256-checked) and — only if you
+pick the endpoint engine — to POST a page to the URL you configured yourself. The endpoint path is
+labelled as external in the engine picker and in the studio. `Clear cache` in the studio removes weights;
+deleting documents is per document or `Clear library`, both local. `navigator.storage.persist()` is
+requested so the browser is less likely to evict the library.
+
 ## What is in the box
 
 ```
@@ -118,6 +193,10 @@ js/tts/engine.js        sanoTTS engine, LRU ceiling, unload
 js/tts/custom.js        voice-pack validation, IndexedDB, ONNX inspection
 js/tts/bench.js         benchmark and stress harness
 js/tts/perf.js          measured RTF per voice, kept across reloads
+js/langid.js            offline script/language ID, mixed-page segmentation, pronunciation
+js/assistant.js         extractive summary, outline, entities, definitions, retrieval Q&A, classify
+js/library.js           IndexedDB documents, bookmarks, notes, search, export/import
+js/workspace.js         library, assistant and reading-settings dialogs
 tts/                    espeak-ng + Nano Urdu voice, WASM
 tts/sanotts/            sanoTTS runtime (G2P + piperlite + nano), WASM
 samples/                demo pages, a reference DocLang
@@ -199,6 +278,15 @@ which is faster than the reload trick because isolation is there on the first re
   full `DoclingDocument` needs `docling-core` on a server.
 - The sample page's DocLang is a **reference parse authored for the demo**, not a model run. It is
   labelled as such in the UI.
+- The assistant is **extractive**: it quotes, ranks and retrieves. It does not rewrite, abstract or
+  translate, because no small browser-ready model is good enough to do that honestly offline; the panel
+  says which tabs are extractive instead of pretending.
+- Mixed-language routing uses script + stop-word detection per sentence. Short fragments ("OK", "2019",
+  a single name) inherit the page voice, since there is nothing to detect.
+- The library search is a linear scan over stored plain text — 5 ms over 50 documents on a 2-core
+  box. No inverted index is built, so a thousands-of-pages library would show it.
+- Documents are content-addressed: importing or parsing the same page twice updates the existing
+  record instead of creating a duplicate. Use *Duplicate* in the library if you want a second copy.
 
 Apache-2.0. Models: [ibm-granite/granite-docling-v2-500m](https://huggingface.co/ibm-granite/granite-docling-v2-500m),
 [granite-docling-258M](https://huggingface.co/ibm-granite/granite-docling-258M),

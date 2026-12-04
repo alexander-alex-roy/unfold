@@ -13,7 +13,7 @@
    the first time something actually asks for them (the fetch handler below),
    and transformers.js/our own voice cache keep weights in their own buckets. */
 
-const SHELL = 'unfold-v4';
+const SHELL = 'unfold-v8';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -29,6 +29,10 @@ const SHELL_ASSETS = [
   './js/tts-worker.js',
   './js/sanotts-worker.js',
   './js/studio.js',
+  './js/workspace.js',
+  './js/library.js',
+  './js/assistant.js',
+  './js/langid.js',
   './js/tts/catalog.js',
   './js/tts/store.js',
   './js/tts/models.js',

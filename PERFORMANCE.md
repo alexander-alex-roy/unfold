@@ -327,3 +327,56 @@ WebGPU): cold load → `crossOriginIsolated=true` after the service-worker reloa
 synthesized **79,616 samples at 24 kHz (3.32 s)** in **157 ms** of wasm (RTF 0.047) after a 2.36 s
 first install that fetched the 3.8 MB runtime and the 345,232 B voice; warm repeat **58,368 samples in
 75 ms**. Cache after the run: `unfold-tts` 3 files / 338 KB (meta + both blobs), shell 91 KB compressed.
+
+## V.7 Phase 4 — workspace, assistant, language routing
+
+Same machine for every number (2 cores, 8 GB, no WebGPU, headless Chromium 158). Measured from the
+live page with `performance.now()` around the real exported functions, not from estimates.
+
+| Operation | Scale | Time | Notes |
+| --- | --- | --- | --- |
+| `saveDocument` | 1 doc, 235 words | ~5 ms | FNV-1a content hash, markdown derived once, IndexedDB `put` |
+| `saveDocument` | 50 docs | 259 ms | 5.2 ms/doc including the text store write |
+| `listDocuments({query})` | 50 docs | 5.2 ms | linear scan of stored markdown, multi-word AND |
+| `listDocuments({collection})` | 50 docs | 4.9 ms | index on `collection` |
+| `exportBundle` | 50 docs | ~1 ms | 36 KB JSON (text only; weights stay in Cache API) |
+| `importBundle` | 50 docs | ~2 ms | validated per entry, 500-doc cap |
+| `summarize` | 173 words, 3 sentences out | 0.4 ms | TF + position + heading + Jaccard |
+| `answer` (retrieval) | 173 words | <1 ms | IDF scoring over the page's own sentences |
+| `entities` | 1,400 words | 2.0 ms | regex + capitalisation; no model |
+| `classify` | 1,400 words | <0.2 ms | keyword scoring, 10 types |
+
+Heap during the 50-document run: **3.2 → 4.0 MB** (+0.8 MB for 50 short documents including their
+doc cards). The library stores text, not weight blobs; no second copy of a parsed page is kept beyond
+the current one plus its lazy Markdown/JSON.
+
+**Bundle cost** (raw / gzip): `langid.js` 9,674 B / 3,740 B, `assistant.js` 14,727 B / 5,535 B,
+`library.js` 13,123 B / 4,179 B, `workspace.js` 21,881 B / 6,735 B. Shell precache grows by ~20 KB
+gzipped; that is the whole feature set (library, assistant, language ID, dialogs, styles).
+
+**Mobile layout, measured at 390 × 844 CSS px** (headless Chromium with `set viewport`):
+`documentElement.scrollWidth` = 390 = viewport → no horizontal scroll; topbar wraps to two rows at
+≤600 px, icon buttons become 40 × 40 px, storage label collapses below 430 px; every interactive
+control inside the reading sheet is **40 px** tall and inputs are 16 px (no iOS zoom). The sheet itself
+is `min(560px, 100vw − 32px)` with `100dvh` and safe-area padding.
+
+**Mixed-language routing, measured:** a two-sentence page (`Hello there.` + `یہ اردو ہے۔`) with an
+English voice selected produced two states — sentence 0 `heartnano`/`sanotts`, sentence 1
+`urdu-nano`/`urdu-nano` — i.e. the Latin run never reaches the Urdu phonemizer and the Urdu run never
+reaches the English one. Routing costs one `detectLanguage` call per sentence: 0.1–0.3 ms for a
+normal sentence.
+
+**Resume:** reopened a 4-sentence document saved at sentence 3 → the reader highlighted the matching
+block, reported "resume at sentence 3", and playback started at sentence 3 (`reader.run.index = 3`),
+so the saved position is a real index, not a scroll guess.
+
+### Remaining bottlenecks after Phase 4
+
+- Library search is linear over stored markdown. Hundreds of documents are fine (5 ms at 50); a
+  thousands-of-pages library would want an inverted index, which is deliberately not built yet.
+- The assistant is extractive by design. Any abstractive rewrite or translation needs a model Unfold
+  does not ship; saying so is cheaper and more honest than a cloud call.
+- `navigator.storage.persist()` reduces eviction but does not guarantee it; export the bundle if a
+  library matters.
+- Camera capture is a file input with `capture="environment"`. It opens the phone camera without
+  permissions plumbing, but it cannot preview or crop before OCR — one photo per tap.

@@ -30,7 +30,7 @@
 
 <link rel="stylesheet" href="css/app.css">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7c6b'/%3E%3Cpath d='M10 9h8a5 5 0 0 1 0 10h-8z' fill='%23fffdf8'/%3E%3Cpath d='M10 22h6' stroke='%23fffdf8' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d7263'/%3E%3Cpath d='M22 12h13.6L46.4 22.8V48a4 4 0 0 1-4 4H22a4 4 0 0 1-4-4V16a4 4 0 0 1 4-4Z' fill='%23fffdf8'/%3E%3Cpath d='M35.6 12.2 46.2 22.8H38a2.4 2.4 0 0 1-2.4-2.4Z' fill='%238fe3d0'/%3E%3Cpath d='M24 31.6h16M24 38.6h11.4' stroke='%230d7263' stroke-width='3.2' stroke-linecap='round' opacity='.34'/%3E%3C/svg%3E">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -82,9 +82,9 @@
 <header class="topbar">
   <a class="brand" href="./">
     <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
-      <rect x=".5" y=".5" width="31" height="31" rx="8.5" fill="none" stroke="currentColor" stroke-opacity=".2"/>
-      <path d="M10 8.5h7.5a5.25 5.25 0 0 1 0 10.5H10z" fill="currentColor" opacity=".92"/>
-      <path d="M10 23h6.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>
+      <path d="M9 5.6h8.2l7.8 7.8V24a2.6 2.6 0 0 1-2.6 2.6H9A2.6 2.6 0 0 1 6.4 24V8.2A2.6 2.6 0 0 1 9 5.6Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/>
+      <path d="M17 5.7l7.5 7.5h-4.9A2.6 2.6 0 0 1 17 10.6Z" fill="currentColor"/>
+      <path d="M10.6 19.5h6.4M10.6 23.2h4.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" opacity=".5"/>
     </svg>
     <span class="brand-text">
       <strong>Unfold</strong>
@@ -93,6 +93,15 @@
   </a>
 
   <div class="topbar-actions">
+    <button class="icon-btn" id="libraryBtn" type="button" title="Library — saved documents, bookmarks, search" aria-label="Library">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h4a2 2 0 0 1 2 2v13a2.5 2.5 0 0 0-2.5-2.5H5z"/><path d="M19 4.5h-4a2 2 0 0 0-2 2v13a2.5 2.5 0 0 1 2.5-2.5H19z"/></svg>
+    </button>
+    <button class="icon-btn" id="assistantBtn" type="button" title="Reading assistant — summary, key points, questions, study notes" aria-label="Reading assistant">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5 13.6 9l4.4 1.6-4.4 1.6L12 16.5l-1.6-4.3L6 10.6 10.4 9z"/><path d="M18 15.5l.8 2.1 2.2.8-2.2.8-.8 2.1-.8-2.1-2.2-.8 2.2-.8z"/></svg>
+    </button>
+    <button class="icon-btn" id="readBtn" type="button" title="Reading settings — typography, focus, pronunciation" aria-label="Reading settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+    </button>
     <button class="pill install" id="installBtn" type="button" hidden title="Install Unfold as an app">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4"/><path d="M5 18h14"/></svg>
       <span>Install</span>
@@ -115,6 +124,19 @@
   <!-- ───────────────────────────── controls ───────────────────────────── -->
   <aside class="panel left" id="leftPanel">
 
+    <section class="block firstrun" id="firstRun" hidden>
+      <div class="block-head">
+        <h2>Start here</h2>
+        <button class="link-btn" id="firstRunClose" type="button">hide</button>
+      </div>
+      <ol class="firstrun-steps">
+        <li><b>Scan</b> a page, drop a photo or paste from the clipboard.</li>
+        <li><b>Run</b> the OCR — the page never leaves this device.</li>
+        <li><b>Listen</b>, tap a block to hear it, bookmark it; every page is kept in your library.</li>
+      </ol>
+      <p class="muted small">Works offline once installed. No account, no upload, no cloud.</p>
+    </section>
+
     <section class="block">
       <div class="block-head">
         <h2>Page</h2>
@@ -128,6 +150,8 @@
         <span class="drop-sub">or click to browse · paste with <kbd>⌘V</kbd></span>
       </label>
 
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+      <button class="chip scan" id="scanBtn" type="button">Scan with camera</button>
       <ul class="pages" id="pages"></ul>
     </section>
 
@@ -345,11 +369,13 @@
       <select class="select listen-model" id="modelSel" aria-label="Voice model"></select>
       <select class="select listen-lang" id="langSel" aria-label="Language"></select>
       <select class="select listen-voice" id="voiceSel" aria-label="Voice"></select>
+      <button class="chip" id="markBtn" type="button" title="Bookmark the sentence being read" hidden>☆ Bookmark</button>
       <button class="chip" id="wavBtn" type="button" title="Synthesize the whole page to one WAV file" hidden>WAV</button>
       <button class="icon-btn sm" id="studioBtn" type="button" title="Voice studio — models, voices, custom packs, benchmarks" aria-label="Voice studio">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9m4 0h3M4 16h4m4 0h8"/><circle cx="15" cy="8" r="2.2"/><circle cx="10" cy="16" r="2.2"/></svg>
       </button>
-      <span class="listen-meta" id="listenMeta">Read aloud</span>
+      <span class="listen-meta" id="listenMeta" role="status" aria-live="polite">Read aloud</span>
+      <div class="listen-progress" aria-hidden="true"><i id="readBar"></i></div>
     </div>
 
     <div class="out-body" id="outBody">
@@ -414,6 +440,99 @@
   </table>
   <p class="sheet-note"><sup>†</sup> Content 1 − NED pooled over 20,502 pages, from IBM's model cards. <sup>‡</sup> Depends on the device; WebGPU is 5–20× faster than WASM.</p>
   <p class="sheet-note">There is no WebGPU build of V2 500M yet — no ONNX export exists, and the architecture is not in transformers.js. The in-browser engine therefore runs Granite Docling 258M, the previous generation. Same DocLang-ish output, much lighter.</p>
+</dialog>
+
+
+<!-- library: saved documents, bookmarks, search -->
+<dialog class="sheet wide" id="librarySheet" aria-labelledby="libraryTitle">
+  <div class="sheet-head">
+    <h2 id="libraryTitle">Library</h2>
+    <button class="icon-btn sm" id="libraryClose" type="button" aria-label="Close">✕</button>
+  </div>
+  <div class="studio-body">
+    <div class="studio-row">
+      <input class="input search" id="librarySearch" type="search" placeholder="Search names and text…" aria-label="Search saved documents">
+      <select class="select" id="libraryCollection" aria-label="Collection"></select>
+      <button class="chip" id="libraryImport" type="button">Import</button>
+      <input id="libraryImportFile" type="file" accept=".json,.md,.txt,.doclang,text/plain,application/json" hidden>
+      <button class="chip" id="libraryExport" type="button">Export all</button>
+    </div>
+    <p class="opt-note" id="libraryStats">Everything here is stored on this device.</p>
+    <div class="doc-list" id="libraryList"></div>
+    <div class="placeholder" id="libraryEmpty" hidden>
+      <p>No documents yet.</p>
+      <p class="muted">Parse a page and it saves here automatically. You can also import Markdown, text or an Unfold library file.</p>
+    </div>
+    <p class="sheet-note">Documents, bookmarks, notes and reading positions live in IndexedDB on this device. Export writes one JSON file you can keep; import merges it back without touching what is already here.</p>
+  </div>
+</dialog>
+
+<!-- reading assistant -->
+<dialog class="sheet wide" id="assistantSheet" aria-labelledby="assistantTitle">
+  <div class="sheet-head">
+    <h2 id="assistantTitle">Reading assistant</h2>
+    <button class="icon-btn sm" id="assistantClose" type="button" aria-label="Close">✕</button>
+  </div>
+  <div class="studio-body">
+    <p class="opt-note" id="assistantStats">Parse a page first.</p>
+    <div class="chips" id="assistantTabs" role="group" aria-label="Assistant action">
+      <button class="chip on" data-a="summary" type="button">Summary</button>
+      <button class="chip" data-a="points" type="button">Key points</button>
+      <button class="chip" data-a="outline" type="button">Outline</button>
+      <button class="chip" data-a="entities" type="button">Key facts</button>
+      <button class="chip" data-a="definitions" type="button">Definitions</button>
+      <button class="chip" data-a="notes" type="button">Study notes</button>
+      <button class="chip" data-a="classify" type="button">What is this?</button>
+    </div>
+    <div class="studio-row">
+      <input class="input search" id="assistantQuestion" type="text" placeholder="Ask about this document…" aria-label="Ask a question about this document">
+      <button class="chip on" id="assistantAsk" type="button">Ask</button>
+    </div>
+    <div class="assistant-out" id="assistantOut"></div>
+    <p class="sheet-note">Extractive, local and offline: these answers quote sentences from the page. No model writes anything here, so if the document does not say it, the assistant says it cannot find it.</p>
+  </div>
+</dialog>
+
+<!-- reading settings -->
+<dialog class="sheet" id="readSheet" aria-labelledby="readTitle">
+  <div class="sheet-head">
+    <h2 id="readTitle">Reading</h2>
+    <button class="icon-btn sm" id="readClose" type="button" aria-label="Close">✕</button>
+  </div>
+  <div class="studio-body">
+    <div class="field">
+      <span class="opt-label">Text size <em id="readSizeVal">15px</em></span>
+      <input class="range" id="readSize" type="range" min="12" max="26" step="1" value="15">
+    </div>
+    <div class="field">
+      <span class="opt-label">Line height <em id="readLineVal">1.62</em></span>
+      <input class="range" id="readLine" type="range" min="1.3" max="2.4" step="0.02" value="1.62">
+    </div>
+    <div class="field">
+      <span class="opt-label">Letter spacing <em id="readSpaceVal">0px</em></span>
+      <input class="range" id="readSpace" type="range" min="0" max="2" step="0.1" value="0">
+    </div>
+    <div class="field">
+      <span class="opt-label">Column width <em id="readWidthVal">46ch</em></span>
+      <input class="range" id="readWidth" type="range" min="28" max="80" step="2" value="46">
+    </div>
+    <div class="chips">
+      <button class="chip" id="readFocus" type="button">Focus mode</button>
+      <button class="chip" id="readDyslexia" type="button">Dyslexia-friendly spacing</button>
+      <button class="chip" id="readContrast" type="button">High contrast</button>
+      <button class="chip" id="readReset" type="button">Reset</button>
+      <button class="chip on" id="readMixed" type="button" title="Send Urdu and Arabic script sentences to the Urdu voice, Latin sentences to the chosen voice">Mixed-language voices</button>
+    </div>
+    <h3 class="studio-h">Pronunciation dictionary</h3>
+    <p class="opt-note">Whole-word corrections applied before speech. Useful for names, initialisms and Roman Urdu spellings the voice gets wrong.</p>
+    <div class="studio-row">
+      <input class="input" id="pronWord" type="text" placeholder="Word" aria-label="Word to correct">
+      <input class="input" id="pronSay" type="text" placeholder="Say it as…" aria-label="Replacement pronunciation">
+      <button class="chip on" id="pronAdd" type="button">Add</button>
+    </div>
+    <ul class="pron-list" id="pronList"></ul>
+    <p class="sheet-note">Settings are remembered on this device and applied to the document pane immediately.</p>
+  </div>
 </dialog>
 
 <footer class="foot">

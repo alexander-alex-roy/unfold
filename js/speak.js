@@ -398,9 +398,15 @@ export class Reader {
       run.index = i;
       if (run.stop) return;
       const text = run.sentences[i];
+      // A mixed page can hand each sentence to a different voice: Arabic
+      // script to the Urdu voice, Latin runs back to the chosen voice. The
+      // router is supplied by the caller; without one the whole page uses the
+      // selected voice, exactly as before.
+      const route = typeof run.opts.route === 'function' ? run.opts.route(text) : null;
+      const target = route ? this.resolve({ ...run.opts, ...route }) : run.target;
       let res;
       try {
-        res = await this.synthesizeChunk(text, run.target, run.opts);
+        res = await this.synthesizeChunk(text, target, run.opts);
       } catch (err) {
         if (run.stop) return;
         // One failed sentence should not kill the whole page: try the next.
@@ -426,6 +432,13 @@ export class Reader {
         if (idx >= 0) run.sources.splice(idx, 1);
         try { src.disconnect(); } catch {}
       };
+
+      // Every sentence is reported, not just the first: the page highlights
+      // the block being spoken and the progress line moves.
+      this.onState({
+        playing: true, done: false, sentence: i, sentences: run.sentences.length,
+        text, model: target.model, voice: target.voiceId,
+      });
 
       if (!run.firstAt) {
         run.firstAt = now();
@@ -562,6 +575,13 @@ export class Reader {
     utter.lang = tag;
     if (voice) utter.voice = voice;
     utter.rate = target.rate || 1;
+    utter.onboundary = (ev) => {
+      // charIndex into the utterance text → the page can highlight the block
+      // the platform voice has reached.
+      if (ev.name === 'word' || ev.name === 'sentence') {
+        this.onState({ playing: true, system: true, charIndex: ev.charIndex, text });
+      }
+    };
     utter.onend = () => { this.playing = false; this.onState({ playing: false, done: true }); };
     utter.onerror = (e) => { this.playing = false; this.onState({ playing: false, error: e.error }); };
     this.utterance = utter;

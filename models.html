@@ -30,11 +30,62 @@
   "@context": "https://schema.org",
   "@type": "FAQPage",
   "mainEntity": [
-    { "@type": "Question", "name": "Do the models run offline?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, after the first download. Weights are stored in the browser Cache API and reused with no network. The service worker caches the application shell; models you have not downloaded still need a connection once." } },
-    { "@type": "Question", "name": "Is any text or image uploaded?", "acceptedAnswer": { "@type": "Answer", "text": "No. OCR and speech run in your browser. The only network requests are for model weights and the application files themselves. The optional endpoint engine sends the page to a server you own, and only if you select it." } },
-    { "@type": "Question", "name": "Which model does Urdu use?", "acceptedAnswer": { "@type": "Answer", "text": "Urdu speech uses a 443,402-parameter neural voice at 24 kHz, stored as 1.6 MB of WebAssembly and weights. Urdu OCR falls back to Tesseract with the urd traineddata, because Nastaliq is hard for small recognisers." } },
-    { "@type": "Question", "name": "Can I add my own voice?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The voice studio imports sanoTTS/piperlite voice packs (meta.json plus a front blob and a decoder blob), verifies declared sizes and sha256 values, and keeps them on your device. Arbitrary ONNX files are inspected and reported honestly, not pretended to be runnable." } },
-    { "@type": "Question", "name": "How much memory does it need?", "acceptedAnswer": { "@type": "Answer", "text": "The smallest neural voice is 337 KB of weights and synthesizes faster than real time on a two-core device. OCR is the heavy part: about 54 MB for LiteParse or 385 MB for Granite Docling 258M, downloaded once. Unfold picks a performance tier from device signals and loads only one voice at a time on phones." } }
+    {
+      "@type": "Question",
+      "name": "Do the models run offline?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, after the first download. Weights are stored in the browser Cache API and reused with no network. The service worker caches the application shell; models you have not downloaded still need a connection once."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is any text or image uploaded?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. OCR and speech run in your browser. The only network requests are for model weights and the application files themselves. The optional endpoint engine sends the page to a server you own, and only if you select it."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which model does Urdu use?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Urdu speech uses a 443,402-parameter neural voice at 24 kHz, stored as 1.6 MB of WebAssembly and weights. Urdu OCR falls back to Tesseract with the urd traineddata, because Nastaliq is hard for small recognisers."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I add my own voice?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. The voice studio imports sanoTTS/piperlite voice packs (meta.json plus a front blob and a decoder blob), verifies declared sizes and sha256 values, and keeps them on your device. Arbitrary ONNX files are inspected and reported honestly, not pretended to be runnable."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How much memory does it need?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The smallest neural voice is 337 KB of weights and synthesizes faster than real time on a two-core device. OCR is the heavy part: about 54 MB for LiteParse or 385 MB for Granite Docling 258M, downloaded once. Unfold picks a performance tier from device signals and loads only one voice at a time on phones."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Where are my documents stored?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "In IndexedDB on your device. Unfold never uploads them. The library supports search, collections, bookmarks, notes, reading positions and export/import as a single JSON file. Clearing site data removes them."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can it summarize or answer questions offline?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, extractively. The assistant ranks and quotes the page's own sentences and answers by retrieval; it does not generate new prose. That works fully offline and on a phone, and it refuses to answer when the document does not contain the answer."
+      }
+    }
   ]
 }
 </script>
@@ -116,6 +167,13 @@
     </tbody>
   </table></div>
   <p class="note">The f32 Piper voices are honest about this: below one real-time factor is not a claim for every device. On phones the studio recommends the 337 KB int8 voice, keeps one voice resident, and streams sentence by sentence so playback starts in a few hundred milliseconds.</p>
+
+
+  <h2>Reading, library and assistant</h2>
+  <p>Unfold is not only OCR. Every parse is saved to a local document library, with its reading position, bookmarks and notes, in IndexedDB on your device. The library searches across extracted text, sorts by collection, and exports or imports as one JSON file — no account, no sync, no cloud.</p>
+  <p>The reading assistant is extractive: it ranks the page's own sentences (term frequency, position, structure), builds an outline from recovered headings, extracts dates, money, names and numbers, finds stated definitions, and answers questions by retrieving the sentences that contain the query terms. It quotes the document instead of generating prose. If the answer is not on the page, it says so.</p>
+  <p>Reading itself has word-level block highlighting synchronized with speech, a remembered position per document, bookmarks, focus mode, adjustable type size, line height, letter spacing and column width, a dyslexia-friendly spacing mode, a high-contrast mode, and an offline pronunciation dictionary applied as whole-word substitutions before phonemization.</p>
+  <p>Mixed-language pages are routed sentence by sentence: Arabic-script runs go to the Urdu voice and Latin runs to the selected English voice, so a bilingual page is not read entirely in the wrong language.</p>
 
   <h2>Custom voice packs</h2>
   <p>Unfold can import a voice pack in the sanoTTS/piperlite format: a <code>meta.json</code> describing architecture, precision, sample rate and the eSpeak voice, plus a front blob and a decoder blob. Every declared size and <code>sha256</code> is checked against the bytes before the pack is accepted; a truncated or mismatched pack is rejected with the reason. Packs live in IndexedDB and run on the same vendored runtime — no downloaded code is executed.</p>
