@@ -75,7 +75,17 @@ export function installModelCache(cacheName = MODEL_CACHE) {
       stats.misses++;
       pending = real(input, init).then(async (res) => {
         if (cache && res.ok && res.status === 200 && !res.headers.has('content-range')) {
-          try { await cache.put(url, res.clone()); } catch { /* quota or opaque */ }
+          // Hugging Face sometimes answers with `content-length: 0` on a
+          // streamed body, and a cached response is decoded, so the original
+          // length/encoding no longer describe it. Keeping either makes a
+          // loader that trusts the header see an empty file and stall.
+          try {
+            const copy = res.clone();
+            const headers = new Headers(copy.headers);
+            headers.delete('content-length');
+            headers.delete('content-encoding');
+            await cache.put(url, new Response(copy.body, { status: 200, statusText: 'OK', headers }));
+          } catch { /* quota or opaque */ }
         }
         return res;
       }).finally(() => inflight.delete(url));

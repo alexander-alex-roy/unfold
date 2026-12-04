@@ -452,11 +452,17 @@ which owns a bucket (`unfold-models`) keyed by the URL the engine requested:
 | | before | after |
 | --- | --- | --- |
 | `unfold-models` after one LiteParse run | absent | **12 files, 13 MB** (model + wasm + layout) |
-| second run | ~18 s of downloads again | “OCR models loaded from this device”, no fetch |
+| second run | ~18 s of downloads again | **7.0 s total**, no model fetch (wasm compile only) |
 | storage pill after a run | “Model not downloaded” | updated from the real cache |
 | Range / resumable requests | — | still network, never cached as if whole |
 
 `tf.env.useBrowserCache` is now `false` so the 385 MB Docling build is stored once, not twice.
+
+One quirk mattered: Hugging Face sometimes sends `content-length: 0` with a streamed body, and a cached
+response is already decoded, so the stored length and encoding no longer describe it. Keeping either
+made the loader wait for bytes it thought were missing (the page sat on “Downloading OCR models…”);
+cached entries are now stored with `content-length` and `content-encoding` removed and the true body
+length, and a reloaded LiteParse run completes in 7.0 s with the models read from `unfold-models`.
 
 **A better English voice.** `heartnano-dsp` (sanotts 0.5.7 heart-nano) is 104,215 parameters,
 **75,504 B front + 188,936 B DSP decoder = 264 KB**, distilled from Kokoro-82M `af_heart`. Its runtime
