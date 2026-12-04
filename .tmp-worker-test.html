@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><body>
+<script>
+const src = `
+import { installModelCache, modelCacheInfo } from '${location.origin}/js/model-cache.js';
+installModelCache();
+const url = '${location.origin}/sample.txt';
+const r = await fetch('https://huggingface.co/ampixa/sanoTTS/resolve/main/web/voices/heartnano-dsp/meta.json');
+const b = await r.arrayBuffer();
+const info = await modelCacheInfo();
+postMessage({ redirected: r.redirected, bytes: b.byteLength, info, patched: String(self.fetch).includes('cachedFetch') });
+`;
+const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })), { type: 'module' });
+w.onmessage = (e) => { window.__r = e.data; };
+w.onerror = (e) => { window.__r = { err: e.message }; };
+</script>

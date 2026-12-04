@@ -106,7 +106,7 @@ export function voicesOf(modelId) {
     return SANOTTS_VOICES.map((v) => ({
       id: v.key,
       model: 'sanotts',
-      name: v.key,
+      name: v.label || v.key,
       lang: v.lang,
       langLabel: v.langLabel,
       params: (v.frontFloats + v.decFloats) || null,
@@ -233,6 +233,10 @@ export function recommendVoice(lang, device, installed = new Map()) {
   const have = pool.filter((v) => installed.has(v.key));
   const owned = have.find(fits) || have[0];
   if (owned) return owned.key;
+  // heart-nano DSP is 264 KB (104,215 params distilled from Kokoro af_heart)
+  // and is the best sound per byte here, so it wins wherever it fits.
+  const dsp = pool.find((v) => v.key === 'heartnano-dsp');
+  if (dsp && (device.mem || 4) >= 4) return dsp.key;
   const fuller = pool.find((v) => v.key === 'heart');
   if (fuller && (device.mem || 4) >= 4) return fuller.key;
   const small = pool.filter(fits).sort((a, b) => actualBytes(a) - actualBytes(b))[0];

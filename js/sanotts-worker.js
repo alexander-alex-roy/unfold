@@ -20,12 +20,21 @@
 const base = new URL('../tts/sanotts/', self.location.href).href;
 importScripts(base + 'snt_g2p.js', base + 'snt_voice.js');
 
+// en-normalize is an ES module; this worker is classic, so it is loaded with a
+// dynamic import once and kept.
+let normalizeEnglish = null;
+async function englishText(text) {
+  normalizeEnglish ||= (await import(new URL('./tts/en-normalize.js', self.location.href))).normalizeEnglish;
+  return normalizeEnglish(text);
+}
+
 const MAX_IDS = 1024;
 const ARENA = 16 * 1024 * 1024;
 const OUT_CAP = 24000 * 30;
 
 let G2P, Voice, g2pReady, trellis = null;
 const nanoModules = new Map();          // lineage -> Promise<module>
+const dspVoices = new Map();            // voice key -> SaanoNanoDsp voice
 const weights = new Map();              // voice key -> {front, dec, voice, bytes}
 
 function toHeap(mod, bytes) {
@@ -79,25 +88,31 @@ function setVoice(espeakVoice, slot) {
   if (rc !== 0) throw new Error(`snt_g2p_set_voice("${espeakVoice}", ${slot}) failed (${rc})`);
 }
 
-function idsFromText(text, voice) {
-  if (voice.runtime === 'snt_nano') {
+async function idsFromText(text, voice) {
+  // sanoTTS feeds the phonemizer the raw string. On real documents that means
+  // it reads "$1,234.50", "7:05pm" and "e.g." literally, which is what makes a
+  // good voice sound broken on someone's own text.
+  const english = (voice.runtime === 'snt_nano' || voice.runtime === 'nano_dsp')
+    || /^en\b/i.test(voice.espeak || '');
+  const said = english ? await englishText(text) : text;
+  if (voice.runtime === 'snt_nano' || voice.runtime === 'nano_dsp') {
     if (!trellis) {
       importScripts(base + 'trellis_frontend.js');
       if (!self.SaanoTrellisFrontend?.createFrontend) throw new Error('trellis_frontend.js is missing createFrontend()');
       trellis = self.SaanoTrellisFrontend.createFrontend({ module: G2P });
     }
-    const out = trellis.textToIds(text);
+    const out = trellis.textToIds(said);
     if (!out?.ids?.length) throw new Error('the English frontend produced no phonemes');
     return { ids: out.ids, ipa: out.ipa || '' };
   }
   setVoice(voice.espeak, Number(voice.slot) || 0);
-  const nBytes = G2P.lengthBytesUTF8(text) + 1;
+  const nBytes = G2P.lengthBytesUTF8(said) + 1;
   const tp = G2P._malloc(nBytes);
   const op = G2P._malloc(MAX_IDS * 4);
   try {
-    G2P.stringToUTF8(text, tp, nBytes);
+    G2P.stringToUTF8(said, tp, nBytes);
     const n = G2P._snt_g2p_text_to_ids(tp, op, MAX_IDS);
-    if (n <= 0) throw new Error(`the phonemizer returned ${n} for ${JSON.stringify(text.slice(0, 40))}`);
+    if (n <= 0) throw new Error(`the phonemizer returned ${n} for ${JSON.stringify(said.slice(0, 40))}`);
     return { ids: new Int32Array(G2P.HEAP32.buffer, op, n).slice(), ipa: '' };
   } finally {
     G2P._free(tp);
@@ -147,6 +162,7 @@ async function loadVoice({ key, voice, front, dec }) {
   // Compile/validate the runtime module now rather than on the first speak,
   // so a broken module fails at install time.
   if (voice.runtime === 'snt_nano') await nanoModule(voice);
+  if (voice.runtime === 'nano_dsp') nanoDspVoice(voice, f, d);
   weights.set(key, { front: f, dec: d, voice, bytes: f.length + d.length });
   return { ready: true, key, bytes: f.length + d.length };
 }
@@ -156,7 +172,7 @@ async function loadVoice({ key, voice, front, dec }) {
 async function synthNano(text, voice, front, dec) {
   const N = await nanoModule(voice);
   const t0 = performance.now();
-  const { ids } = idsFromText(text, voice);
+  const { ids } = await idsFromText(text, voice);
   const g2pMs = performance.now() - t0;
   const ids32 = Int32Array.from(ids);
   const frontP = toHeap(N, front);
@@ -189,9 +205,37 @@ async function synthNano(text, voice, front, dec) {
   }
 }
 
-function synthPiperlite(text, voice, front, dec, lengthScale) {
+/** sanotts 0.5.7 heart-nano: a plain-JS port, not the snt_nano wasm. It takes
+ *  the parsed meta.json plus both blobs and returns 24 kHz PCM. Built once per
+ *  voice and kept, because it folds the front end at construction. */
+function nanoDspVoice(voice, front, dec) {
+  const have = dspVoices.get(voice.key);
+  if (have) return have;
+  if (!voice.module) throw new Error('this voice\'s meta.json names no DSP module');
+  importScripts(base + voice.module);
+  if (!self.SaanoNanoDsp?.createVoice) throw new Error(`${voice.module} did not define SaanoNanoDsp.createVoice`);
+  const meta = { ...voice, runtime: voice.metaRuntime || voice.runtime };
+  const v = self.SaanoNanoDsp.createVoice({ meta, front, dsp: dec });
+  if (typeof v?.synthesize !== 'function') throw new Error(`${voice.module} built no synthesize()`);
+  dspVoices.set(voice.key, v);
+  return v;
+}
+
+async function synthNanoDsp(text, voice, front, dec, lengthScale) {
   const t0 = performance.now();
-  const { ids } = idsFromText(text, voice);
+  const { ids } = await idsFromText(text, voice);
+  const g2pMs = performance.now() - t0;
+  const v = nanoDspVoice(voice, front, dec);
+  const t1 = performance.now();
+  const out = v.synthesize(ids, lengthScale ? { lengthScale: Number(lengthScale) } : undefined);
+  const synthMs = performance.now() - t1;
+  if (!out?.pcm?.length) throw new Error('the DSP voice produced no audio');
+  return { pcm: out.pcm, sr: out.sampleRate || 24000, phonemes: ids.length, g2pMs, synthMs };
+}
+
+async function synthPiperlite(text, voice, front, dec, lengthScale) {
+  const t0 = performance.now();
+  const { ids } = await idsFromText(text, voice);
   const g2pMs = performance.now() - t0;
   const frontP = toHeap(Voice, front);
   const decP = toHeap(Voice, dec);
@@ -227,9 +271,11 @@ self.onmessage = async ({ data }) => {
     if (type === 'synth') {
       const w = weights.get(data.key);
       if (!w) throw new Error('that voice is not loaded in the speech worker');
-      const out = w.voice.runtime === 'snt_nano'
-        ? await synthNano(data.text, w.voice, w.front, w.dec)
-        : synthPiperlite(data.text, w.voice, w.front, w.dec, data.lengthScale);
+      const out = w.voice.runtime === 'nano_dsp'
+        ? await synthNanoDsp(data.text, w.voice, w.front, w.dec, data.lengthScale)
+        : w.voice.runtime === 'snt_nano'
+          ? await synthNano(data.text, w.voice, w.front, w.dec)
+          : await synthPiperlite(data.text, w.voice, w.front, w.dec, data.lengthScale);
       self.postMessage({ id, ...out }, [out.pcm.buffer]);
       return;
     }
@@ -238,6 +284,7 @@ self.onmessage = async ({ data }) => {
       if (!data.key) {
         weights.clear();
         nanoModules.clear();
+        dspVoices.clear();
         trellis = null;
       }
       self.postMessage({ id, removed, loaded: [...weights.keys()] });
@@ -250,6 +297,7 @@ self.onmessage = async ({ data }) => {
     if (type === 'dispose') {
       weights.clear();
       nanoModules.clear();
+      dspVoices.clear();
       trellis = null;
       self.postMessage({ id, ready: false });
       return;

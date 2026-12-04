@@ -13,7 +13,7 @@
    the first time something actually asks for them (the fetch handler below),
    and transformers.js/our own voice cache keep weights in their own buckets. */
 
-const SHELL = 'unfold-v11';
+const SHELL = 'unfold-v19';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,9 @@ const SHELL_ASSETS = [
   './js/tts-urdu.js',
   './js/tts-worker.js',
   './js/sanotts-worker.js',
+  './js/model-cache.js',
+  './js/tts/en-normalize.js',
+  './tts/sanotts/heartnano_dsp.js',
   './js/studio.js',
   './js/workspace.js',
   './js/library.js',
@@ -52,7 +55,7 @@ const SHELL_ASSETS = [
 
 /* Buckets this worker must never delete: transformers.js keeps its own, and
    the voice studio keeps downloaded weights in `unfold-tts`. */
-const KEEP = new Set([SHELL, 'transformers-cache', 'unfold-tts']);
+const KEEP = new Set([SHELL, 'transformers-cache', 'unfold-models', 'unfold-tts']);
 
 const isolated = (res) => {
   // opaque and redirected responses cannot be re-wrapped with new headers

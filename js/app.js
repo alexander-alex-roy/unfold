@@ -387,7 +387,11 @@ function onLiteProgress(msg) {
   } else if (msg.type === 'ready') {
     S.liteReady = true;
     setProgress(0.75);
-    setStatus('OCR models ready. Parsing…');
+    setStatus(msg.cached ? 'OCR models loaded from this device.' : 'OCR models ready. Parsing…');
+    // The weights now live in `unfold-models`: persist them and update the pill,
+    // so the next visit can see that nothing needs downloading.
+    if (!msg.cached) askPersistence();
+    refreshCache();
   }
 }
 

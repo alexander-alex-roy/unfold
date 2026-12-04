@@ -116,9 +116,11 @@ export class SanoTtsEngine {
       dir = dir.endsWith('/') ? dir : dir + '/';
 
       const frontName = meta.front || voice.front;
-      const decName = meta.dec || voice.dec;
+      // nano_dsp voices ship their decoder as `dsp_decoder_f32.bin` and name it
+      // `dsp` in meta.json; everything else calls it `dec`.
+      const decName = meta.dec || meta.dsp || voice.dec;
       const expectFront = Number(meta.front_bytes ?? voice.frontBytes) || 0;
-      const expectDec = Number(meta.dec_bytes ?? voice.decBytes) || 0;
+      const expectDec = Number(meta.dec_bytes ?? meta.dsp_bytes ?? voice.decBytes) || 0;
 
       const [frontRes, decRes] = await (parallel
         ? Promise.all([
@@ -127,7 +129,7 @@ export class SanoTtsEngine {
               onProgress: (p) => report('front', p.pct * 0.45, p),
             }),
             fetchCached(dir + decName, {
-              signal, expectedBytes: expectDec || undefined, expectedSha256: meta.dec_sha256,
+              signal, expectedBytes: expectDec || undefined, expectedSha256: meta.dec_sha256 || meta.dsp_sha256,
               onProgress: (p) => report('dec', 0.45 + p.pct * 0.55, p),
             }),
           ])
@@ -139,7 +141,7 @@ export class SanoTtsEngine {
               onProgress: (p) => report('front', p.pct * 0.45, p),
             });
             const d = await fetchCached(dir + decName, {
-              signal, expectedBytes: expectDec || undefined, expectedSha256: meta.dec_sha256,
+              signal, expectedBytes: expectDec || undefined, expectedSha256: meta.dec_sha256 || meta.dsp_sha256,
               onProgress: (p) => report('dec', 0.45 + p.pct * 0.55, p),
             });
             return [f, d];
@@ -149,6 +151,10 @@ export class SanoTtsEngine {
         ...voice,
         ...meta,
         key: voice.key,
+        // Our dispatch key and the voice's own meta.json `runtime` are not the
+        // same thing: catalog `nano_dsp` ships meta.json `runtime: nano_dsp_js`.
+        runtime: voice.runtime || meta.runtime,
+        metaRuntime: meta.runtime || voice.metaRuntime,
         base: dir,
         front: frontName,
         dec: decName,

@@ -34,33 +34,49 @@ export function recommendQuant(dev, pref) {
 }
 
 const CACHE_NAME = 'transformers-cache';
+const MODEL_CACHE = 'unfold-models';
 
-export async function cacheInfo() {
+async function cacheBytes(name) {
   let files = 0;
   let bytes = 0;
   try {
-    if (typeof caches !== 'undefined' && (await caches.has(CACHE_NAME))) {
-      const cache = await caches.open(CACHE_NAME);
-      const keys = await cache.keys();
-      files = keys.length;
-      for (const req of keys) {
-        const res = await cache.match(req);
-        const len = res?.headers.get('content-length');
-        if (len) bytes += +len;
-      }
+    if (typeof caches === 'undefined' || !(await caches.has(name))) return { files, bytes };
+    const cache = await caches.open(name);
+    const keys = await cache.keys();
+    files = keys.length;
+    for (const req of keys) {
+      const res = await cache.match(req, { ignoreSearch: true });
+      const len = Number(res?.headers.get('content-length')) || 0;
+      if (len) bytes += len;
+      else if (res) bytes += (await res.clone().arrayBuffer()).byteLength;
     }
   } catch { /* private mode, no Cache API */ }
+  return { files, bytes };
+}
+
+export async function cacheInfo() {
+  // `unfold-models` is where the OCR weights really live now (the worker caches
+  // them itself, see js/model-cache.js); `transformers-cache` is still counted
+  // because older installs put them there.
+  const [models, legacy, tts] = await Promise.all([
+    cacheBytes(MODEL_CACHE), cacheBytes(CACHE_NAME), cacheBytes('unfold-tts'),
+  ]);
+  let files = models.files + legacy.files;
+  let bytes = models.bytes + legacy.bytes;
   if (!bytes) {
     const saved = +localStorage.getItem('dw.bytes') || 0;
     bytes = saved;
+    files ||= saved ? 1 : 0;
   }
-  return { files, bytes, cached: files > 0 };
+  return { files, bytes, cached: files > 0 || tts.files > 0, ttsFiles: tts.files, ttsBytes: tts.bytes };
 }
 
 export async function clearCache() {
-  try {
-    if (await caches.has(CACHE_NAME)) await caches.delete(CACHE_NAME);
-  } catch {}
+  for (const name of [MODEL_CACHE, CACHE_NAME]) {
+    try {
+      if (typeof caches !== 'undefined' && (await caches.has(name))) await caches.delete(name);
+    } catch {}
+  }
   localStorage.removeItem('dw.cached');
   localStorage.removeItem('dw.bytes');
 }

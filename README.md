@@ -74,9 +74,11 @@ of PCM.
 - **English and 14 other languages** — the [sanoTTS](https://github.com/Ampixa/sanoTTS) WebAssembly
   runtime: 28 voices from 510K to 2.27M parameters, 337 KB to 9.1 MB of weights each, fetched per
   voice on first use and kept in the Cache API. The runtime itself is ~3.8 MB once (eSpeak NG
-  phonemizer included). The default English voice is **heart** (2.27M params, f32, 9.1 MB) on any
-  device with 4 GB or more: heartnano is 345 KB and 26× faster, but it is int8 and it sounds it.
-  The studio labels each voice and has a **Use the least robotic voice** button.
+  phonemizer included). The default is **heart-nano DSP** (`heartnano-dsp`, 104,215 params, 264 KB,
+  int8 front end + harmonic-plus-noise decoder, distilled from Kokoro-82M `af_heart`), which measures
+  within 3% of the official reference sample for the same sentence. `heart` (2.27M f32, 9.1 MB) is the
+  fuller fallback; `heartnano` is 294K int8 and is the most robotic of the three. The studio labels
+  each voice with its measured character and has a **Use the least robotic voice** button.
 - **Urdu** — a 443,402-parameter neural voice (Nano Urdu TTS), ~1.6 MB of WASM plus weights, running
   on the CPU at RTF ≈ 0.07. It speaks Urdu script only, so English text routes elsewhere.
 - **System voice** — the Web Speech API. Zero download, offline where the platform provides local
@@ -86,6 +88,18 @@ of PCM.
 applies mid-page: piperlite voices change duration natively (length-scale, no pitch shift), the nano
 voices use the source's playback rate and shift pitch slightly, which the picker says. WAV export
 uses the same rate (resampled offline).
+
+**English text** — before phonemization, `js/tts/en-normalize.js` expands what a phonemizer reads
+literally: `$1,234.50` → "one thousand two hundred and thirty-four dollars and fifty cents",
+`7:05pm` → "seven oh five P M", `2026-11-25` → "November 25, 2026", `e.g.` → "for example",
+`48.2%` → "forty-eight point two percent", `3km` → "3 kilometres", links and emails spoken as words.
+The page text is never changed; only what the voice is handed.
+
+**OCR models are downloaded once** — both workers install `js/model-cache.js`, which caches every
+model artifact (onnx/bin/wasm/npz) from Hugging Face and jsDelivr in the `unfold-models` Cache API
+bucket, keyed by the URL the engine asked for. Range requests still go to the network, code stays
+network-first, and the storage pill counts these files. The 54 MB LiteParse stack and the 385 MB
+Docling build now load from disk on every run after the first.
 
 **Chunking** — sentences are grouped into prosodic chunks: a short first chunk (≤90 chars) so speech
 starts in a few hundred ms, then up to 240 chars per chunk so intonation is not reset at every full

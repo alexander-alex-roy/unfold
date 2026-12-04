@@ -7,6 +7,12 @@
    The worker's job is to turn its blocks into DocLang, so the rest of the app —
    overlay, Markdown, HTML, JSON — works without knowing which engine ran. */
 
+import { installModelCache, modelCacheStats } from './model-cache.js';
+
+// Before anything fetches: the 54 MB LiteParse stack and its layout model are
+// cached once and then read from `unfold-models`, so a reload is a cache hit.
+installModelCache();
+
 const CDN = 'https://cdn.jsdelivr.net/npm/@llamaindex/liteparse-wasm@2.22.0/pkg/liteparse_wasm.js';
 
 let mod = null;
@@ -20,6 +26,7 @@ function progress(stage, pct) { post({ type: 'progress', stage, pct }); }
 async function load() {
   if (parser) return;
   const t0 = performance.now();
+  const before = modelCacheStats();
 
   progress('wasm', 0.05);
   mod = await import(CDN);
@@ -42,7 +49,12 @@ async function load() {
     continueOnPageError: true,
   }, ocria);
 
-  post({ type: 'ready', ms: performance.now() - t0, layout: ocria.hasLayoutModel });
+  const after = modelCacheStats();
+  post({
+    type: 'ready', ms: performance.now() - t0, layout: ocria.hasLayoutModel,
+    // No download at all this time: the 54 MB stack came out of unfold-models.
+    cached: after.misses === before.misses,
+  });
 }
 
 /* ── blocks → DocLang ────────────────────────────────────── */

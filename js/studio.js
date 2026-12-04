@@ -860,7 +860,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
       await reader.unload(btn.dataset.model, btn.dataset.voice);
       setStatus('Voice unloaded from memory — its cached files are still on disk.');
     }
-    else if (act === 'install-small') await install('sanotts', 'heartnano', btn);
+    else if (act === 'install-small') await install('sanotts', 'heartnano-dsp', btn);
     else if (act === 'builtin') setStatus('Nano Urdu ships with the app — no download.');
     else if (act === 'best-voice') {
       const lang = state.selected.lang || 'en';

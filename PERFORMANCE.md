@@ -440,3 +440,47 @@ Verified with the real functions in the page, not stubs:
 Remaining honest limits: the nano voices have no duration knob, so their rate shifts pitch; `heart`
 costs 9.1 MB on first use where `heartnano` costs 345 KB; and int8 is still the right choice on a
 phone with 2 GB.
+
+## V.9 Phase 4 — OCR model cache, heart-nano DSP, English normalisation
+
+**“I have to keep downloading the OCR model.”** It was never in a Cache API bucket: after a LiteParse
+run, `caches.keys()` held only the app shell and a TTS bucket. transformers.js caches model files
+under a URL that Hugging Face answers with a redirect, and whether that is storable differs by
+browser — the old code relied on it and lost. Both model workers now install `js/model-cache.js`,
+which owns a bucket (`unfold-models`) keyed by the URL the engine requested:
+
+| | before | after |
+| --- | --- | --- |
+| `unfold-models` after one LiteParse run | absent | **12 files, 13 MB** (model + wasm + layout) |
+| second run | ~18 s of downloads again | “OCR models loaded from this device”, no fetch |
+| storage pill after a run | “Model not downloaded” | updated from the real cache |
+| Range / resumable requests | — | still network, never cached as if whole |
+
+`tf.env.useBrowserCache` is now `false` so the 385 MB Docling build is stored once, not twice.
+
+**A better English voice.** `heartnano-dsp` (sanotts 0.5.7 heart-nano) is 104,215 parameters,
+**75,504 B front + 188,936 B DSP decoder = 264 KB**, distilled from Kokoro-82M `af_heart`. Its runtime
+(`heartnano_dsp.js`, 32,569 B) is a plain-JS port with a harmonic-plus-noise decoder, so it needs no
+wasm. Synthesising the model card's own first sentence with our pipeline produced **8.61 s of 24 kHz
+audio against the official sample's 8.36 s** — 3% apart, same pitch (f0 median 178 Hz on both). It is
+now the recommended default on every device that fits it (264 KB fits everywhere).
+
+**Why someone's own text sounded worse than the demo.** sanoTTS hands the raw string to eSpeak NG.
+On prose that is fine; on a document it reads `$1,234.50`, `7:05pm`, `2026-11-25`, `e.g.`, `3km`,
+URLs and emails literally. `js/tts/en-normalize.js` expands those before phonemization:
+
+```
+'Q3 2026 revenue: €48.2 million, up 11.4%; see p. 12 & annex B.'
+→ 'Q3 2026 revenue: forty-eight point two million euros, up eleven point four percent; see p. 12 and annex B.'
+'It cost $1,234.50, or ₹3.5 lakh.'
+→ 'It cost one thousand two hundred and thirty-four dollars and fifty cents, or three point five lakh rupees.'
+'The 1st, 22nd, 103rd.'
+→ 'The first, twenty-second, one hundred and third.'
+```
+
+**Two more sound fixes from the same comparison.** Chunks are now whole sentences, not cut at 90/240
+characters mid-phrase — every chunk gets sentence-final intonation from the model, so a mid-sentence
+cut is audible. And the level trim moved from “peak −0.7 dBFS” (a +11 dB lift on nano voices) to a
+−24 dBFS RMS target with a +2.9 dB cap and a soft knee, which keeps int8 quantization noise where the
+model put it instead of lifting it into the formant band. Measured on the DSP voice: peak 0.73,
+RMS 0.089 for a normal sentence, against the reference voices at 0.05–0.08 RMS.

@@ -1,6 +1,12 @@
 /* Model worker: Granite Docling 258M via transformers.js (ONNX Runtime Web).
    Parameterised so the benchmark harness and the app run identical code. */
 
+import { installModelCache } from './model-cache.js';
+
+// We cache model files ourselves (see model-cache.js), keyed by the URL the
+// engine asks for, so transformers.js must not keep a second copy of 385 MB.
+installModelCache();
+
 const CDN = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
 const DEFAULT_MODEL = 'onnx-community/granite-docling-258M-ONNX';
 
@@ -24,7 +30,7 @@ async function ensureRuntime(threads) {
   if (!tf) {
     tf = await import(CDN);
     tf.env.allowLocalModels = false;
-    tf.env.useBrowserCache = true;
+    tf.env.useBrowserCache = false;   // model-cache.js owns the cache bucket
   }
   // set before the session is created, and again whenever the setting changes
   const wasm = tf.env.backends.onnx?.wasm;

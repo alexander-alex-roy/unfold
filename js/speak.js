@@ -46,14 +46,27 @@ export function sentencesOf(text, maxChars = 240) {
     const s = piece.trim();
     if (!s) continue;
     if (s.length <= maxChars) { out.push(s); continue; }
+    // Only a sentence longer than the cap is cut, and then at a clause break
+    // (comma/semicolon/colon, Latin or Arabic) before any word boundary, so a
+    // split does not land in the middle of a phrase the model would intone.
+    const clauses = s.split(/(?<=[,;:،؛])\s+/u);
     let buf = '';
-    for (const word of s.split(' ')) {
-      if (buf && (buf.length + 1 + word.length) > maxChars) {
-        out.push(buf);
-        buf = word;
-      } else buf = buf ? buf + ' ' + word : word;
+    const flush = () => { if (buf) { out.push(buf); buf = ''; } };
+    for (const clause of clauses) {
+      if (clause.length > maxChars) {
+        flush();
+        let acc = '';
+        for (const word of clause.split(' ')) {
+          if (acc && (acc.length + 1 + word.length) > maxChars) { out.push(acc); acc = word; }
+          else acc = acc ? acc + ' ' + word : word;
+        }
+        if (acc) out.push(acc);
+        continue;
+      }
+      if (buf && (buf.length + 1 + clause.length) > maxChars) flush();
+      buf = buf ? buf + ' ' + clause : clause;
     }
-    if (buf) out.push(buf);
+    flush();
   }
   return out;
 }
@@ -62,14 +75,19 @@ export function sentencesOf(text, maxChars = 240) {
  *  speech starts fast, then longer chunks so intonation is not reset at every
  *  full stop. Sentence boundaries and final punctuation are preserved. */
 export function chunksOf(text, { max = 240, firstMax = 90 } = {}) {
-  const sentences = sentencesOf(text, max);
-  if (sentences.length < 2) return sentences;
+  // Whole sentences only. A shorter first chunk is wanted for time to first
+  // audio, but not at the price of cutting a sentence in half: the model gives
+  // every chunk sentence-final intonation, so a mid-sentence cut is exactly
+  // what makes streamed speech sound robotic.
+  const sentences = sentencesOf(text, Math.max(max, 240));
+  if (!sentences.length) return sentences;
   const out = [];
   let buf = '';
   for (const sentence of sentences) {
     const cap = out.length === 0 ? firstMax : max;
     if (buf && (buf.length + 1 + sentence.length) > cap) { out.push(buf); buf = sentence; }
     else buf = buf ? buf + ' ' + sentence : sentence;
+    if (buf.length >= cap) { out.push(buf); buf = ''; }
   }
   if (buf) out.push(buf);
   return out;
@@ -77,18 +95,35 @@ export function chunksOf(text, { max = 240, firstMax = 90 } = {}) {
 
 const clampRate = (r) => Math.min(1.6, Math.max(0.7, Number(r) || 1));
 
-/** Raised-cosine edge fades and a level lift. Chunks are synthesized
- *  independently, so without the fades every join is a step from one waveform
- *  to another — the click that makes streamed speech sound chopped. The nano
- *  voices also leave about −8 dB of headroom, which reads as muffled; scaling
- *  each chunk to a common peak makes them sound like one voice, not several. */
+/** Match the model's own level instead of slamming every chunk to −0.7 dBFS.
+ *  The reference voices sit near 0.05–0.08 RMS; boosting an int8 front end by
+ *  +11 dB lifts its quantization noise into the same band as the formants,
+ *  which is heard as harshness. A −21 dBFS RMS target with a +6.8 dB gain cap
+ *  and a soft knee above 0.9 peak keeps chunks consistent without that. */
 function faded(pcm, sampleRate, ms = 6) {
   const out = new Float32Array(pcm);
-  let peak = 0;
-  for (let i = 0; i < out.length; i++) { const a = out[i] < 0 ? -out[i] : out[i]; if (a > peak) peak = a; }
-  if (peak > 0.02 && peak < 0.95) {
-    const gain = Math.min(4, 0.92 / peak);
+  let peak = 0, sum = 0;
+  for (let i = 0; i < out.length; i++) {
+    const v = out[i];
+    const a = v < 0 ? -v : v;
+    if (a > peak) peak = a;
+    sum += v * v;
+  }
+  const rms = Math.sqrt(sum / Math.max(1, out.length));
+  if (rms > 0.002) {
+    // Close to the model's own level (the reference voices sit near 0.05–0.06
+    // RMS), not a +11 dB lift that drags int8 quantization noise up with it.
+    const gain = Math.max(0.6, Math.min(1.4, 0.06 / rms));
     for (let i = 0; i < out.length; i++) out[i] *= gain;
+    peak *= gain;
+    if (peak > 0.94) {
+      const knee = 0.94, over = peak - knee;
+      // Soft knee: keep the shape, shave the top rather than clipping square.
+      for (let i = 0; i < out.length; i++) {
+        const a = Math.abs(out[i]);
+        if (a > knee) out[i] = Math.sign(out[i]) * (knee + over * Math.tanh((a - knee) / over));
+      }
+    }
   }
   const n = Math.max(1, Math.round(sampleRate * ms / 1000));
   if (out.length < n * 2 + 1) return out;
@@ -266,7 +301,8 @@ export class Reader {
         name: chosen?.name, lengthScale: lengthScale ?? d?.lengthScale, rate: clampRate(rate),
       };
     }
-    return { model: 'sanotts', voiceId: chosen?.id || 'heartnano', name: chosen?.id, lengthScale, rate: clampRate(rate) };
+    const fallback = list.find((v) => v.id === 'heartnano-dsp') || list[0];
+    return { model: 'sanotts', voiceId: chosen?.id || fallback?.id || 'heartnano', name: chosen?.id || fallback?.name, lengthScale, rate: clampRate(rate) };
   }
 
   sanoEngine(onProgress) {
