@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: 1240px 1754px; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1240px; height: 1754px;
+    background: #fffdf8; color: #1b1a17;
+    font-family: Georgia, "Times New Roman", serif;
+    padding: 84px 96px 70px;
+    position: relative;
+  }
+  .rule { height: 3px; background: #0f5f52; width: 100%; }
+  .masthead { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 0 0; font-family: "Helvetica Neue", Arial, sans-serif; }
+  .masthead b { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: #0f5f52; font-weight: 700; }
+  .masthead span { font-size: 11.5px; color: #6d665c; letter-spacing: .04em; }
+
+  h1 { font-size: 52px; line-height: 1.04; letter-spacing: -.015em; margin: 44px 0 16px; font-weight: 400; }
+  h1 em { font-style: italic; color: #0f5f52; }
+  .standfirst { font-size: 17px; line-height: 1.62; color: #3d3830; margin: 0 0 26px; max-width: 30em; }
+
+  h2 { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #0f5f52; margin: 34px 0 10px; font-weight: 700; }
+  p { font-size: 15.5px; line-height: 1.68; margin: 0 0 14px; color: #262219; }
+  .small { font-size: 12.5px; line-height: 1.5; color: #6d665c; }
+
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 8px; font-family: "Helvetica Neue", Arial, sans-serif; font-size: 13px; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid #e3dccf; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: #6d665c; border-bottom: 1.5px solid #1b1a17; font-weight: 600; }
+  tbody tr:last-child td { border-bottom: 1.5px solid #1b1a17; }
+  .up { color: #0f5f52; } .down { color: #9b3b2a; }
+
+  .formula { font-family: "SFMono-Regular", Menlo, monospace; font-size: 14px; background: #f3efe6; border-left: 3px solid #0f5f52; padding: 12px 16px; margin: 14px 0 6px; }
+
+  figure { margin: 18px 0 6px; }
+  figcaption { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 11.5px; color: #6d665c; margin-top: 8px; }
+
+  .footnote { border-top: 1px solid #ddd5c6; margin-top: 26px; padding-top: 8px; }
+  .footer { position: absolute; left: 96px; right: 96px; bottom: 46px; display: flex; justify-content: space-between; font-family: "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; color: #8a8275; letter-spacing: .05em; border-top: 1px solid #e3dccf; padding-top: 10px; }
+  sup { font-size: 9px; }
+
+  blockquote { font-size: 23px; line-height: 1.42; font-style: italic; color: #0f5f52; margin: 24px 0 8px; padding-left: 18px; border-left: 3px solid #d9d0c0; max-width: 32em; }
+  ul { margin: 8px 0 0; padding-left: 20px; }
+  li { font-size: 15px; line-height: 1.9; color: #262219; }
+  li::marker { color: #0f5f52; }
+</style>
+</head>
+<body>
+
+<div class="rule"></div>
+<div class="masthead" data-type="page_header">
+  <b>Northwind Analytics</b>
+  <span>Quarterly operations review · Q3 2026</span>
+</div>
+
+<h1 data-type="title">The quarter that<br><em>consolidated</em>.</h1>
+
+<p class="standfirst" data-type="text">Volume grew faster than headcount for the third quarter running. The gains came from routing changes rather than new capacity, and they held across every region except the Nordics.</p>
+
+<h2 data-type="section_header_level_1">1 · Revenue by region</h2>
+
+<p data-type="text">Group revenue reached <b>€48.2 million</b>, up 11.4% on the prior quarter and 6.1% year on year. Central Europe contributed the largest absolute increase, while the Nordics slipped on a delayed renewal that has since closed.<sup>1</sup></p>
+
+<table data-type="table">
+  <thead>
+    <tr><th>Region</th><th>Q2 2026</th><th>Q3 2026</th><th>Change</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Central Europe</td><td>14.1</td><td>16.4</td><td class="up">+16.3%</td></tr>
+    <tr><td>North America</td><td>12.8</td><td>13.9</td><td class="up">+8.6%</td></tr>
+    <tr><td>United Kingdom</td><td>9.6</td><td>10.4</td><td class="up">+8.3%</td></tr>
+    <tr><td>Nordics</td><td>6.7</td><td>7.5</td><td class="down">+11.9%</td></tr>
+  </tbody>
+</table>
+<p class="small" data-type="text">Figures in € millions, net of credits. Rounded to one decimal.</p>
+
+<h2 data-type="section_header_level_1">2 · Growth model</h2>
+
+<p data-type="text">The planning model treats quarter-on-quarter growth as a function of routing efficiency and headcount, with a dampening term for renewal risk:</p>
+
+<div class="formula" data-type="formula">g_t = \frac{R_t - R_{t-1}}{R_{t-1}} \times \left(1 - \rho_t\right) \times 100</div>
+
+<figure data-type="picture">
+  <svg width="100%" height="188" viewBox="0 0 1048 188" role="img" aria-label="Bar chart of quarterly revenue">
+    <g font-family="Helvetica Neue, Arial" font-size="11" fill="#8a8275">
+      <line x1="0" y1="160" x2="1048" y2="160" stroke="#e3dccf"/>
+      <line x1="0" y1="110" x2="1048" y2="110" stroke="#efe9dd"/>
+      <line x1="0" y1="60" x2="1048" y2="60" stroke="#efe9dd"/>
+      <text x="0" y="180">Q4 25</text><text x="208" y="180">Q1 26</text><text x="416" y="180">Q2 26</text><text x="624" y="180">Q3 26</text><text x="832" y="180">Q4 26e</text>
+    </g>
+    <g fill="#0f5f52">
+      <rect x="16" y="92" width="96" height="68"/>
+      <rect x="224" y="80" width="96" height="80"/>
+      <rect x="432" y="66" width="96" height="94"/>
+      <rect x="640" y="46" width="96" height="114"/>
+      <rect x="848" y="34" width="96" height="126" opacity=".45"/>
+    </g>
+    <g fill="#1b1a17" font-family="Helvetica Neue, Arial" font-size="12">
+      <text x="16" y="84">38.9</text><text x="224" y="72">41.2</text><text x="432" y="58">43.3</text><text x="640" y="38">48.2</text><text x="848" y="26">52.0</text>
+    </g>
+  </svg>
+  <figcaption data-type="caption">Revenue in € millions. Q4 2026 is the current forecast, shown at 45% opacity.</figcaption>
+</figure>
+
+<h2 data-type="section_header_level_1">3 · Outlook</h2>
+
+<p data-type="text">Two assumptions carry the forecast: that the Nordics renewal holds through Q1, and that routing efficiency keeps improving at roughly half the rate seen this quarter. Neither is aggressive. Both are worth watching monthly rather than quarterly.</p>
+
+<blockquote data-type="text">“The constraint moved from capacity to coordination. That is a better problem to have, and a harder one to plan for.”</blockquote>
+
+<h2 data-type="section_header_level_1">4 · What we are watching</h2>
+
+<ul data-type="unordered_list">
+  <li>Renewal timing in the Nordics, month by month.</li>
+  <li>Routing efficiency per lane, not per region.</li>
+  <li>Hiring plan against volume, net of attrition.</li>
+</ul>
+
+<div class="footnote">
+  <p class="small" data-type="footnote"><sup>1</sup> The renewal closed on 14 October 2026, after the reporting cut-off, and will be recognised in Q4.</p>
+</div>
+
+<div class="footer" data-type="page_footer">
+  <span>Northwind Analytics · Confidential</span>
+  <span>Page 1 of 12</span>
+</div>
+
+</body>
+</html>

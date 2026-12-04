@@ -1,0 +1,283 @@
+/* Inference engines.
+   1. browser  — Granite Docling 258M, ONNX in a worker, cached on device
+   2. endpoint — Granite Docling V2 500M / 2B behind any OpenAI-compatible API
+   3. sample   — a pre-computed parse that ships with the page */
+
+export const BROWSER_MODEL = 'onnx-community/granite-docling-258M-ONNX';
+export const MODEL_MB = { q4: 385, int8: 410, fp16: 610, auto: 385 };
+
+export const BROWSER_PROMPT = 'Convert this page to docling.';
+
+export function buildPrompt(tasks) {
+  if (!tasks || !tasks.length) return '<doclang>';
+  return '<doclang> [' + tasks.map((t) => `<${t}>`).join(', ') + ']';
+}
+
+export async function detectDevice() {
+  const cores = navigator.hardwareConcurrency || 2;
+  const mem = navigator.deviceMemory || 0;
+  let webgpu = false;
+  try {
+    if (navigator.gpu) {
+      const adapter = await navigator.gpu.requestAdapter();
+      webgpu = !!adapter;
+    }
+  } catch { webgpu = false; }
+  return { webgpu, cores, mem, coarse: matchMedia('(pointer: coarse)').matches };
+}
+
+export function recommendQuant(dev, pref) {
+  if (pref && pref !== 'auto') return pref;
+  if (dev.webgpu) return 'q4f16';
+  if (dev.cores >= 8 && (!dev.mem || dev.mem >= 8)) return 'q4';
+  return 'q4';
+}
+
+const CACHE_NAME = 'transformers-cache';
+
+export async function cacheInfo() {
+  let files = 0;
+  let bytes = 0;
+  try {
+    if (typeof caches !== 'undefined' && (await caches.has(CACHE_NAME))) {
+      const cache = await caches.open(CACHE_NAME);
+      const keys = await cache.keys();
+      files = keys.length;
+      for (const req of keys) {
+        const res = await cache.match(req);
+        const len = res?.headers.get('content-length');
+        if (len) bytes += +len;
+      }
+    }
+  } catch { /* private mode, no Cache API */ }
+  if (!bytes) {
+    const saved = +localStorage.getItem('dw.bytes') || 0;
+    bytes = saved;
+  }
+  return { files, bytes, cached: files > 0 };
+}
+
+export async function clearCache() {
+  try {
+    if (await caches.has(CACHE_NAME)) await caches.delete(CACHE_NAME);
+  } catch {}
+  localStorage.removeItem('dw.cached');
+  localStorage.removeItem('dw.bytes');
+}
+
+export async function askPersistence() {
+  try {
+    if (navigator.storage?.persist) {
+      const already = await navigator.storage.persisted();
+      if (!already) return await navigator.storage.persist();
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+/* ── downscale helpers ───────────────────────────────────── */
+
+export async function pageBitmap(page, maxSide = 1500) {
+  const src = page.blob || page.url;
+  const bmp = await createImageBitmap(src);
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  if (scale === 1) return bmp;
+  const w = Math.round(bmp.width * scale);
+  const h = Math.round(bmp.height * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, 0, 0, w, h);
+  bmp.close?.();
+  return await createImageBitmap(canvas);
+}
+
+export async function pageDataUrl(page, maxSide = 1500) {
+  const bmp = await pageBitmap(page, maxSide);
+  const canvas = document.createElement('canvas');
+  canvas.width = bmp.width; canvas.height = bmp.height;
+  canvas.getContext('2d').drawImage(bmp, 0, 0);
+  bmp.close?.();
+  return canvas.toDataURL('image/jpeg', 0.86);
+}
+
+/* ── 1. browser engine ───────────────────────────────────── */
+
+export class BrowserEngine {
+  constructor({ quant = 'auto', device = 'auto', onProgress } = {}) {
+    this.quant = quant;
+    this.device = device;
+    this.onProgress = onProgress || (() => {});
+    this.worker = null;
+    this.ready = false;
+    this.loading = null;
+  }
+
+  spawn() {
+    if (this.worker) return;
+    this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    this.worker.onmessage = (e) => this.handle(e.data);
+    this.worker.onerror = (e) => this.fail(e.message || 'Worker failed to start');
+    this.pending = new Map();
+    this.seq = 0;
+  }
+
+  handle(msg) {
+    if (msg.type === 'progress' || msg.type === 'ready') {
+      this.onProgress(msg);
+      if (msg.type === 'ready' && this._loadResolve) {
+        this.ready = true;
+        this._loadResolve(msg);
+        this._loadResolve = null;
+      }
+      return;
+    }
+    if (msg.type === 'error') {
+      if (this._loadReject) { this._loadReject(new Error(msg.message)); this._loadReject = null; }
+      const job = this.job;
+      if (job) { job.reject(new Error(msg.message)); this.job = null; }
+      return;
+    }
+    const job = this.job;
+    if (!job) return;
+    if (msg.type === 'delta') job.onDelta?.(msg.text, msg.tokens, msg.tps);
+    else if (msg.type === 'done') { this.job = null; job.resolve(msg); }
+  }
+
+  fail(message) {
+    const err = new Error(message);
+    if (this._loadReject) { this._loadReject(err); this._loadReject = null; }
+    if (this.job) { this.job.reject(err); this.job = null; }
+  }
+
+  load() {
+    if (this.ready) return Promise.resolve({ cached: true });
+    if (this.loading) return this.loading;
+    this.spawn();
+    this.loading = new Promise((resolve, reject) => {
+      this._loadResolve = resolve;
+      this._loadReject = reject;
+      const dev = this.device === 'auto' ? (navigator.gpu ? 'webgpu' : 'wasm') : this.device;
+      this.dev = dev;
+      this.worker.postMessage({ type: 'load', quant: this.quant, device: dev });
+    }).finally(() => { this.loading = null; });
+    return this.loading;
+  }
+
+  async run(page, { prompt = BROWSER_PROMPT, maxTokens = 3072, onDelta } = {}) {
+    await this.load();
+    const bitmap = await pageBitmap(page);
+    return new Promise((resolve, reject) => {
+      this.job = { resolve, reject, onDelta };
+      this.worker.postMessage({ type: 'run', bitmap, prompt, maxTokens, quant: this.quant, device: this.dev }, [bitmap]);
+    });
+  }
+
+  dispose() {
+    this.worker?.postMessage({ type: 'dispose' });
+    this.worker?.terminate();
+    this.worker = null;
+    this.ready = false;
+  }
+}
+
+/* ── 2. endpoint engine ──────────────────────────────────── */
+
+export class EndpointEngine {
+  constructor({ baseUrl, model, apiKey }) {
+    this.baseUrl = (baseUrl || '').replace(/\/+$/, '');
+    this.model = model || 'granite-docling-v2-500m';
+    this.apiKey = apiKey || '';
+  }
+
+  async run(page, { prompt = '<doclang>', maxTokens = 8192, onDelta } = {}) {
+    if (!this.baseUrl) throw new Error('Add an endpoint URL first.');
+    const url = this.baseUrl + '/chat/completions';
+    const dataUrl = await pageDataUrl(page, 1600);
+    const body = {
+      model: this.model,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'image_url', image_url: { url: dataUrl } },
+          { type: 'text', text: prompt },
+        ],
+      }],
+      max_tokens: maxTokens,
+      temperature: 0,
+      stream: true,
+    };
+    const t0 = performance.now();
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      throw new Error(`Could not reach ${url}. Check the URL and that the server allows CORS.`);
+    }
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`Endpoint returned ${res.status}. ${detail.slice(0, 240)}`);
+    }
+
+    if (!(res.headers.get('content-type') || '').includes('event-stream')) {
+      const json = await res.json();
+      const text = json.choices?.[0]?.message?.content || '';
+      onDelta?.(text);
+      return { text, ms: performance.now() - t0, tokens: json.usage?.completion_tokens || 0 };
+    }
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    let text = '';
+    let tokens = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        const s = line.trim();
+        if (!s.startsWith('data:')) continue;
+        const payload = s.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const json = JSON.parse(payload);
+          const piece = json.choices?.[0]?.delta?.content || '';
+          if (piece) { text += piece; tokens++; onDelta?.(piece, tokens); }
+        } catch {}
+      }
+    }
+    return { text, ms: performance.now() - t0, tokens };
+  }
+}
+
+/* ── 3. sample engine ────────────────────────────────────── */
+
+export class SampleEngine {
+  constructor(index = 'samples/index.json') { this.index = index; this.data = null; }
+
+  async list() {
+    if (!this.data) this.data = await fetch(this.index).then((r) => r.json());
+    return this.data;
+  }
+
+  async run(page, { onDelta } = {}) {
+    const idx = await this.list();
+    const entry = idx.find((s) => s.page === page.sample) || idx[0];
+    if (!entry) throw new Error('No sample for this page.');
+    const text = await fetch(entry.doclang).then((r) => r.text());
+    onDelta?.(text);
+    return { text, ms: 0, tokens: 0, sample: entry };
+  }
+}

@@ -1,0 +1,609 @@
+import { parseDocLang, toMarkdown, toHtml, toJson, stats, looksLikeDocLang } from './doclang.js';
+import {
+  BrowserEngine, EndpointEngine, SampleEngine,
+  detectDevice, recommendQuant, cacheInfo, clearCache, askPersistence,
+  MODEL_MB, BROWSER_PROMPT, buildPrompt,
+} from './engines.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+const S = {
+  pages: [],
+  cur: -1,
+  engine: 'browser',
+  tasks: new Set(),
+  busy: false,
+  view: 'overlay',
+  zoom: 1,
+  tab: 'preview',
+  result: null,
+  parsed: null,
+  device: { webgpu: false, cores: 4, mem: 0 },
+  quant: 'auto',
+  cached: false,
+};
+
+const el = {
+  drop: $('#drop'), file: $('#fileInput'), pages: $('#pages'),
+  engines: $('#engines'), browserOpts: $('#browserOpts'), endpointOpts: $('#endpointOpts'), sampleOpts: $('#sampleOpts'),
+  quant: $('#quantSelect'), deviceNote: $('#deviceNote'),
+  endpointUrl: $('#endpointUrl'), endpointModel: $('#endpointModel'), endpointKey: $('#endpointKey'),
+  tasks: $('#tasks'), promptBlock: $('#promptBlock'), promptNote: $('#promptNote'), promptHint: $('#promptHint'),
+  run: $('#runBtn'), runLabel: $('#runLabel'), status: $('#status'), bar: $('#progressBar i'),
+  stage: $('.stage'), wrap: $('#canvasWrap'), empty: $('#empty'), pageBox: $('#pageBox'), img: $('#pageImg'), overlay: $('#overlay'),
+  pageLabel: $('#pageLabel'), zoomVal: $('#zoomVal'),
+  tabs: $('#outTabs'), panes: { preview: $('#pane-preview'), markdown: $('#pane-markdown'), doclang: $('#pane-doclang'), json: $('#pane-json') },
+  stats: $('#stats'), copy: $('#copyBtn'), download: $('#downloadBtn'),
+  storagePill: $('#storagePill'), storageLabel: $('#storageLabel'), storageDot: $('#storageDot'),
+  sheet: $('#engineSheet'), sheetClose: $('#sheetClose'), engineHelp: $('#engineHelpBtn'),
+  theme: $('#themeBtn'),
+};
+
+/* ── theme ───────────────────────────────────────────────── */
+
+const savedTheme = localStorage.getItem('dw.theme');
+if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
+
+el.theme.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('dw.theme', next);
+});
+
+/* ── helpers ─────────────────────────────────────────────── */
+
+const mb = (bytes) => (bytes / 1048576).toFixed(0);
+
+function setStatus(text, kind = '') {
+  el.status.textContent = text;
+  el.status.style.color = kind === 'err' ? 'var(--danger)' : '';
+}
+
+function setProgress(p) {
+  el.bar.style.width = Math.max(0, Math.min(1, p)) * 100 + '%';
+}
+
+function setBusy(on, label) {
+  S.busy = on;
+  el.run.classList.toggle('busy', on);
+  el.run.disabled = on || S.cur < 0;
+  if (label) el.runLabel.textContent = label;
+  else el.runLabel.textContent = 'Run';
+}
+
+function fmtDuration(ms) {
+  if (ms < 1000) return Math.round(ms) + ' ms';
+  if (ms < 60000) return (ms / 1000).toFixed(1) + ' s';
+  return Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's';
+}
+
+/* ── pages ───────────────────────────────────────────────── */
+
+function renderPages() {
+  el.pages.innerHTML = '';
+  S.pages.forEach((p, i) => {
+    const li = document.createElement('li');
+    li.className = 'page-item' + (i === S.cur ? ' sel' : '');
+    li.innerHTML = `<img alt="" src="${p.url}"><span><span class="pi-name"></span><span class="pi-sub"></span></span><button class="pi-x" title="Remove">✕</button>`;
+    $('.pi-name', li).textContent = p.name;
+    $('.pi-sub', li).textContent = `${p.w}×${p.h}${p.sample ? ' · example' : ''}`;
+    li.addEventListener('click', (e) => {
+      if (e.target.closest('.pi-x')) { removePage(i); return; }
+      selectPage(i);
+    });
+    el.pages.appendChild(li);
+  });
+  el.pageLabel.textContent = S.pages.length ? `${S.cur + 1} / ${S.pages.length}` : '—';
+}
+
+function selectPage(i) {
+  if (i < 0 || i >= S.pages.length) return;
+  S.cur = i;
+  const p = S.pages[i];
+  el.img.src = p.url;
+  el.empty.hidden = true;
+  el.pageBox.hidden = false;
+  el.overlay.innerHTML = '';
+  renderPages();
+  el.run.disabled = S.busy ? true : false;
+  if (!S.result) setStatus(`Ready · ${p.w}×${p.h}`);
+  applyZoom();
+}
+
+function removePage(i) {
+  const [p] = S.pages.splice(i, 1);
+  if (p && p.owned) URL.revokeObjectURL(p.url);
+  if (!S.pages.length) {
+    S.cur = -1;
+    el.pageBox.hidden = true;
+    el.empty.hidden = false;
+    el.overlay.innerHTML = '';
+    el.run.disabled = true;
+    setStatus('Pick a page to start.');
+  } else selectPage(Math.min(i, S.pages.length - 1));
+  renderPages();
+}
+
+async function addImage(blob, name, sample) {
+  const url = URL.createObjectURL(blob);
+  const dim = await new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res([im.naturalWidth, im.naturalHeight]);
+    im.onerror = rej;
+    im.src = url;
+  });
+  S.pages.push({ id: 'p' + Date.now() + Math.random().toString(16).slice(2, 6), name, url, blob, w: dim[0], h: dim[1], sample, owned: true });
+}
+
+async function addPdf(file) {
+  setStatus('Opening PDF…');
+  const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.worker.min.mjs';
+  const buf = await file.arrayBuffer();
+  const doc = await pdfjs.getDocument({ data: buf }).promise;
+  const total = Math.min(doc.numPages, 12);
+  for (let n = 1; n <= total; n++) {
+    const page = await doc.getPage(n);
+    const vp1 = page.getViewport({ scale: 1 });
+    const scale = Math.min(2.2, 1500 / Math.max(vp1.width, vp1.height));
+    const vp = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.9));
+    await addImage(blob, `${file.name.replace(/\.pdf$/i, '')} · p${n}`, null);
+    setStatus(`Opening PDF… page ${n}/${total}`);
+  }
+  if (doc.numPages > total) setStatus(`Added the first ${total} pages of ${doc.numPages}.`);
+}
+
+async function ingest(files) {
+  const list = [...files].filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf');
+  if (!list.length) { setStatus('That file type is not supported — use PNG, JPG or PDF.', 'err'); return; }
+  for (const f of list) {
+    if (f.type === 'application/pdf') await addPdf(f);
+    else await addImage(f, f.name, null);
+  }
+  renderPages();
+  selectPage(S.pages.length - 1);
+  setStatus(`${S.pages.length} page${S.pages.length > 1 ? 's' : ''} ready.`);
+  mobileTab('input');
+}
+
+el.drop.addEventListener('click', () => el.file.click());
+el.file.addEventListener('change', () => { ingest(el.file.files); el.file.value = ''; });
+['dragenter', 'dragover'].forEach((ev) => el.drop.addEventListener(ev, (e) => { e.preventDefault(); el.drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach((ev) => el.drop.addEventListener(ev, (e) => { e.preventDefault(); el.drop.classList.remove('over'); }));
+el.drop.addEventListener('drop', (e) => ingest(e.dataTransfer.files));
+document.addEventListener('paste', (e) => {
+  const items = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file');
+  if (items.length) { e.preventDefault(); ingest(items.map((i) => i.getAsFile()).filter(Boolean)); }
+});
+
+/* ── samples ─────────────────────────────────────────────── */
+
+const samples = new SampleEngine();
+
+async function loadSample(id) {
+  const list = await samples.list();
+  const s = list.find((x) => x.id === id);
+  if (!s) return;
+  const blob = await fetch(s.image).then((r) => r.blob());
+  await addImage(blob, s.title, s.id);
+  renderPages();
+  selectPage(S.pages.length - 1);
+  setEngine('sample');
+  setStatus('Example page · output is pre-computed for this demo.');
+  mobileTab('input');
+}
+
+$('#samples').addEventListener('click', async (e) => {
+  const card = e.target.closest('.sample-card');
+  if (!card) return;
+  if (card.dataset.sample) await loadSample(card.dataset.sample);
+  else if (card.dataset.page === 'paper') {
+    const blob = await fetch('samples/page1.png').then((r) => r.blob());
+    await addImage(blob, 'Research paper', null);
+    renderPages();
+    selectPage(S.pages.length - 1);
+    setEngine('browser');
+    setStatus('Real page loaded. Run it, or try the example first.');
+    mobileTab('input');
+  }
+});
+
+/* ── engine selection ────────────────────────────────────── */
+
+function setEngine(name) {
+  S.engine = name;
+  $$('.engine').forEach((l) => { $('input', l).checked = l.dataset.engine === name; });
+  el.browserOpts.hidden = name !== 'browser';
+  el.endpointOpts.hidden = name !== 'endpoint';
+  el.sampleOpts.hidden = name !== 'sample';
+  const v2 = name === 'endpoint';
+  $$('.chip', el.tasks).forEach((c) => { c.disabled = !v2; });
+  el.promptBlock.style.opacity = v2 ? '1' : '.55';
+  el.promptHint.textContent = v2 ? 'V2 task prompts' : 'whole page';
+  el.promptNote.textContent = v2
+    ? 'Task prompts go straight into the DocLang request.'
+    : name === 'browser' ? 'The 258M browser model always converts the full page.' : 'Example output, fixed prompt.';
+  updateRunLabel();
+}
+
+el.engines.addEventListener('change', (e) => { if (e.target.name === 'engine') setEngine(e.target.value); });
+
+el.quant.addEventListener('change', () => { S.quant = el.quant.value; updateRunLabel(); });
+
+function updateRunLabel() {
+  if (S.busy) return;
+  if (S.engine === 'browser' && !S.cached) {
+    const q = S.quant === 'auto' ? 'q4' : S.quant;
+    el.runLabel.textContent = `Download ${MODEL_MB[q] || 152} MB & run`;
+  } else el.runLabel.textContent = 'Run';
+}
+
+/* ── endpoint settings ───────────────────────────────────── */
+
+for (const [k, node] of [['dw.url', el.endpointUrl], ['dw.model', el.endpointModel], ['dw.key', el.endpointKey]]) {
+  const v = localStorage.getItem(k);
+  if (v) node.value = v;
+  node.addEventListener('change', () => localStorage.setItem(k, node.value));
+}
+
+/* ── device + cache ──────────────────────────────────────── */
+
+async function initDevice() {
+  S.device = await detectDevice();
+  const d = S.device;
+  const where = d.webgpu ? 'WebGPU' : 'WebAssembly';
+  el.deviceNote.textContent = d.webgpu
+    ? `WebGPU detected · ${d.cores} cores${d.mem ? ` · ${d.mem} GB` : ''}. The model runs on the GPU.`
+    : `No WebGPU here · ${d.cores} cores${d.mem ? ` · ${d.mem} GB` : ''}. Runs on the CPU (WASM): correct, but slow. An endpoint is the faster path on this device.`;
+  if (!d.webgpu && d.cores < 8) el.quant.value = 'q4';
+  S.quant = el.quant.value;
+  refreshCache();
+  updateRunLabel();
+}
+
+async function refreshCache() {
+  const info = await cacheInfo();
+  S.cached = info.cached;
+  if (info.cached) {
+    el.storageLabel.textContent = `Model saved · ${mb(info.bytes) || '—'} MB`;
+    el.storageDot.className = 'dot ok';
+    el.storagePill.title = `Weights cached on this device (${info.files} files). Click to manage.`;
+  } else {
+    el.storageLabel.textContent = 'Model not downloaded';
+    el.storageDot.className = 'dot';
+  }
+  updateRunLabel();
+}
+
+el.storagePill.addEventListener('click', async () => {
+  const info = await cacheInfo();
+  const msg = info.cached
+    ? `Model weights are cached on this device (${mb(info.bytes) || '?'} MB, ${info.files} files).\n\nClear them? The next run will download again.`
+    : 'No model weights on this device yet. The first run downloads them once.';
+  if (info.cached && confirm(msg)) {
+    await clearCache();
+    await refreshCache();
+    setStatus('Model cache cleared.');
+  } else if (!info.cached) alert(msg);
+});
+
+/* ── run ─────────────────────────────────────────────────── */
+
+function makeEngine() {
+  if (S.engine === 'browser') {
+    const engine = new BrowserEngine({
+      quant: S.quant === 'auto' ? (S.device.webgpu ? 'q4f16' : 'q4') : S.quant,
+      device: S.device.webgpu ? 'webgpu' : 'wasm',
+      onProgress: onModelProgress,
+    });
+    return engine;
+  }
+  if (S.engine === 'endpoint') {
+    return new EndpointEngine({
+      baseUrl: el.endpointUrl.value.trim(),
+      model: el.endpointModel.value.trim(),
+      apiKey: el.endpointKey.value.trim(),
+    });
+  }
+  return samples;
+}
+
+let loadStart = 0;
+function onModelProgress(msg) {
+  if (msg.type === 'progress') {
+    const pct = msg.pct || 0;
+    setProgress(pct * 0.9);
+    if (pct > 0 && pct < 1) {
+      const done = msg.total ? (msg.loaded / 1048576).toFixed(0) : '?';
+      const total = msg.total ? (msg.total / 1048576).toFixed(0) : '?';
+      setStatus(`Downloading weights · ${done}/${total} MB`);
+      if (S.busy) el.runLabel.textContent = Math.round(pct * 100) + '%';
+    }
+  } else if (msg.type === 'ready') {
+    setProgress(0.95);
+    setStatus('Model ready. Parsing…');
+    if (msg.cached) return;
+    askPersistence();
+    setTimeout(refreshCache, 600);
+  }
+}
+
+async function run() {
+  if (S.busy || S.cur < 0) return;
+  const page = S.pages[S.cur];
+  const engine = makeEngine();
+
+  if (S.engine === 'endpoint' && !el.endpointUrl.value.trim()) {
+    setStatus('Add an endpoint URL first.', 'err');
+    el.endpointUrl.focus();
+    return;
+  }
+
+  S.result = null;
+  S.parsed = null;
+  el.overlay.innerHTML = '';
+  el.panes.preview.innerHTML = '';
+  el.panes.markdown.textContent = '';
+  el.panes.doclang.textContent = '';
+  el.panes.json.textContent = '';
+  el.stats.innerHTML = '';
+
+  setBusy(true, S.engine === 'browser' && !S.cached ? 'Downloading…' : 'Parsing…');
+  setProgress(S.engine === 'browser' && !S.cached ? 0.02 : 0.25);
+  setStatus(S.engine === 'browser' && !S.cached ? 'First run: fetching the model once.' : 'Parsing…');
+  loadStart = performance.now();
+
+  let streamed = '';
+  let lastPaint = 0;
+  const paint = (chunk, tokens, tps) => {
+    streamed += chunk;
+    const now = performance.now();
+    if (now - lastPaint > 90) {
+      lastPaint = now;
+      el.panes.doclang.innerHTML = highlight(streamed);
+      el.panes.doclang.scrollTop = el.panes.doclang.scrollHeight;
+    }
+    if (tokens) {
+      const elapsed = (now - loadStart) / 1000;
+      const p = Math.min(0.97, 0.3 + tokens / 2600);
+      setProgress(p);
+      setStatus(`Parsing · ${tps ? tps.toFixed(1) + ' tok/s' : tokens + ' tokens'} · ${fmtDuration(now - loadStart)}`);
+    }
+  };
+
+  try {
+    const prompt = S.engine === 'endpoint' ? buildPrompt([...S.tasks]) : BROWSER_PROMPT;
+    const res = await engine.run(page, {
+      prompt,
+      maxTokens: S.engine === 'endpoint' ? 8192 : 3072,
+      onDelta: paint,
+    });
+    const ms = res.ms ?? performance.now() - loadStart;
+    el.panes.doclang.innerHTML = highlight(res.text);
+    applyResult(res.text, {
+      ms,
+      tokens: res.tokens,
+      engine: S.engine,
+      page: page.name,
+      note: res.sample?.note,
+    });
+    setProgress(1);
+    setStatus(ms ? `Done · ${fmtDuration(ms)}${res.tokens ? ` · ${res.tokens} tokens` : ''}` : 'Done · example output');
+  } catch (err) {
+    console.error(err);
+    setStatus(err.message || 'Something went wrong.', 'err');
+    setProgress(0);
+    if (S.engine === 'browser') el.panes.doclang.textContent = String(err.stack || err.message || err);
+  } finally {
+    setBusy(false);
+    updateRunLabel();
+  }
+}
+
+el.run.addEventListener('click', run);
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') run();
+});
+
+/* ── output ──────────────────────────────────────────────── */
+
+function highlight(text) {
+  const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return escaped
+    .replace(/&lt;(\/?)([a-zA-Z_][\w-]*)(&gt;)/g, '&lt;$1<span class="t">$2</span>$3')
+    .replace(/&lt;(loc_?\d+)(&gt;)/g, '&lt;<span class="l">$1</span>$2');
+}
+
+function applyResult(text, meta) {
+  if (!text || !text.trim()) {
+    setStatus('The model returned an empty page.', 'err');
+    return;
+  }
+  const ok = looksLikeDocLang(text);
+  const parsed = parseDocLang(text);
+  S.result = { text, meta, markdown: toMarkdown(parsed.blocks) };
+  S.parsed = parsed;
+
+  if (!ok) {
+    el.panes.preview.innerHTML = '<div class="placeholder"><p>This does not look like DocLang.</p><p class="muted">The model replied with something else — check the DocLang tab.</p></div>';
+  } else {
+    el.panes.preview.innerHTML = toHtml(parsed.blocks);
+  }
+  el.panes.markdown.textContent = S.result.markdown;
+  el.panes.json.textContent = toJson(parsed.blocks, {
+    engine: meta.engine,
+    page: meta.page,
+    ms: Math.round(meta.ms),
+    note: meta.note,
+  });
+
+  const st = stats(parsed.blocks);
+  el.stats.innerHTML = [
+    `<span class="stat"><b>${st.elements}</b> elements</span>`,
+    `<span class="stat"><b>${st.tables}</b> table${st.tables === 1 ? '' : 's'}</span>`,
+    `<span class="stat"><b>${st.formulas}</b> formula${st.formulas === 1 ? '' : 's'}</span>`,
+    `<span class="stat"><b>${meta.ms ? Math.round(meta.ms) : '—'}</b> ms / page</span>`,
+  ].join('');
+
+  renderOverlay(parsed.blocks);
+  setTab('preview');
+  el.wrap.scrollTop = 0;
+  mobileTab('output');
+}
+
+function renderOverlay(blocks) {
+  const frag = document.createDocumentFragment();
+  blocks.forEach((b, i) => {
+    if (!b.box) return;
+    const [x, y, w, h] = b.box;
+    const d = document.createElement('div');
+    d.className = 'box';
+    d.dataset.el = b.id;
+    d.dataset.kind = b.kind;
+    d.dataset.n = String(i + 1);
+    d.style.left = x + '%';
+    d.style.top = y + '%';
+    d.style.width = w + '%';
+    d.style.height = h + '%';
+    d.title = `${b.kind} · ${Math.round(w)}×${Math.round(h)}%`;
+    frag.appendChild(d);
+  });
+  el.overlay.innerHTML = '';
+  el.overlay.appendChild(frag);
+}
+
+function hl(id, on) {
+  $$(`.box[data-el="${id}"]`, el.overlay).forEach((b) => b.classList.toggle('hl', on));
+  $$(`[data-el="${id}"]`, el.panes.preview).forEach((b) => b.classList.toggle('hl', on));
+}
+
+el.overlay.addEventListener('mouseover', (e) => {
+  const box = e.target.closest('.box');
+  if (box) hl(box.dataset.el, true);
+});
+el.overlay.addEventListener('mouseout', (e) => {
+  const box = e.target.closest('.box');
+  if (box) hl(box.dataset.el, false);
+});
+el.overlay.addEventListener('click', (e) => {
+  const box = e.target.closest('.box');
+  if (!box) return;
+  const target = $(`[data-el="${box.dataset.el}"]`, el.panes.preview);
+  target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+});
+el.panes.preview.addEventListener('mouseover', (e) => {
+  const t = e.target.closest('[data-el]');
+  if (t) hl(t.dataset.el, true);
+});
+el.panes.preview.addEventListener('mouseout', (e) => {
+  const t = e.target.closest('[data-el]');
+  if (t) hl(t.dataset.el, false);
+});
+
+function setTab(name) {
+  S.tab = name;
+  $$('button', el.tabs).forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on);
+  });
+  for (const [k, node] of Object.entries(el.panes)) node.hidden = k !== name;
+}
+
+el.tabs.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-tab]');
+  if (b) setTab(b.dataset.tab);
+});
+
+function currentText() {
+  if (!S.result) return '';
+  if (S.tab === 'markdown' || S.tab === 'preview') return S.result.markdown;
+  if (S.tab === 'json') return el.panes.json.textContent;
+  return S.result.text;
+}
+
+el.copy.addEventListener('click', async () => {
+  const text = currentText();
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    const old = el.copy.title;
+    el.copy.title = 'Copied';
+    setTimeout(() => { el.copy.title = old; }, 1200);
+  } catch { setStatus('Clipboard blocked by the browser.', 'err'); }
+});
+
+el.download.addEventListener('click', () => {
+  if (!S.result) return;
+  const ext = S.tab === 'json' ? 'json' : S.tab === 'doclang' ? 'doclang' : 'md';
+  const name = (S.pages[S.cur]?.name || 'page').replace(/\.[a-z]+$/i, '').replace(/[^\w\-]+/g, '-').toLowerCase();
+  const blob = new Blob([currentText()], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${name}.${ext}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+
+/* ── view controls ───────────────────────────────────────── */
+
+$$('#viewSeg button').forEach((b) => b.addEventListener('click', () => {
+  S.view = b.dataset.view;
+  $$('#viewSeg button').forEach((x) => x.classList.toggle('on', x === b));
+  el.stage.classList.toggle('plain', S.view === 'plain');
+}));
+
+function applyZoom() {
+  const base = Math.min(el.wrap.clientWidth - 44, 760);
+  el.pageBox.style.width = Math.max(240, Math.round(base * S.zoom)) + 'px';
+  el.zoomVal.textContent = Math.round(S.zoom * 100) + '%';
+}
+$('#zoomIn').addEventListener('click', () => { S.zoom = Math.min(2.5, S.zoom + 0.15); applyZoom(); });
+$('#zoomOut').addEventListener('click', () => { S.zoom = Math.max(0.4, S.zoom - 0.15); applyZoom(); });
+el.zoomVal.addEventListener('click', () => { S.zoom = 1; applyZoom(); });
+addEventListener('resize', applyZoom);
+
+/* ── dialog ──────────────────────────────────────────────── */
+
+el.engineHelp.addEventListener('click', () => el.sheet.showModal());
+el.sheetClose.addEventListener('click', () => el.sheet.close());
+el.sheet.addEventListener('click', (e) => { if (e.target === el.sheet) el.sheet.close(); });
+
+/* ── mobile nav ──────────────────────────────────────────── */
+
+const isMobile = () => matchMedia('(max-width: 980px)').matches;
+
+const nav = document.createElement('nav');
+nav.className = 'mobile-nav';
+nav.innerHTML = `<button data-tab="input">Input</button><button data-tab="stage" class="on">Page</button><button data-tab="output">Output</button>`;
+document.body.appendChild(nav);
+document.body.dataset.tab = 'stage';
+function mobileTab(tab) {
+  if (!isMobile()) return;
+  document.body.dataset.tab = tab;
+  $$('button', nav).forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+}
+nav.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b) mobileTab(b.dataset.tab);
+});
+
+/* ── boot ────────────────────────────────────────────────── */
+
+$('#thumbReport').style.backgroundImage = "url('samples/report.png')";
+$('#thumbPaper').style.backgroundImage = "url('samples/page1.png')";
+el.quant.value = 'auto';
+setEngine('browser');
+initDevice();
+applyZoom();
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

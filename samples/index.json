@@ -1,0 +1,10 @@
+[
+  {
+    "id": "report",
+    "page": "report",
+    "title": "Quarterly report",
+    "image": "samples/report.png",
+    "doclang": "samples/report.doclang",
+    "note": "Reference parse of this demo page"
+  }
+]

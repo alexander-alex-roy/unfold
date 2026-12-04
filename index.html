@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Docling Web — any page into structured DocLang</title>
+<meta name="description" content="Turn a page image or PDF into structured DocLang, Markdown, HTML and JSON. The model runs in your browser, downloads once, and is saved on your device.">
+<meta name="theme-color" content="#f7f5f1">
+<link rel="stylesheet" href="css/app.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7c6b'/%3E%3Cpath d='M10 9h8a5 5 0 0 1 0 10h-8z' fill='%23fffdf8'/%3E%3Cpath d='M10 22h6' stroke='%23fffdf8' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="./">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x=".5" y=".5" width="31" height="31" rx="8.5" fill="none" stroke="currentColor" stroke-opacity=".2"/>
+      <path d="M10 8.5h7.5a5.25 5.25 0 0 1 0 10.5H10z" fill="currentColor" opacity=".92"/>
+      <path d="M10 23h6.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>
+    </svg>
+    <span class="brand-text">
+      <strong>Docling Web</strong>
+      <em>page → DocLang, on your device</em>
+    </span>
+  </a>
+
+  <div class="topbar-actions">
+    <button class="pill" id="storagePill" type="button" title="Model cache on this device">
+      <span class="dot" id="storageDot"></span>
+      <span id="storageLabel">Model not downloaded</span>
+    </button>
+    <button class="icon-btn" id="themeBtn" type="button" aria-label="Switch theme" title="Switch theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2m0 14v2M5.6 5.6l1.4 1.4m10 10 1.4 1.4M3 12h2m14 0h2M5.6 18.4 7 17m10-10 1.4-1.4"/><circle cx="12" cy="12" r="4"/></svg>
+    </button>
+    <a class="icon-btn" href="https://huggingface.co/ibm-granite/granite-docling-v2-500m" target="_blank" rel="noopener" title="Granite Docling V2 on Hugging Face" aria-label="Model on Hugging Face">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+    </a>
+  </div>
+</header>
+
+<main class="app">
+
+  <!-- ───────────────────────────── controls ───────────────────────────── -->
+  <aside class="panel left" id="leftPanel">
+
+    <section class="block">
+      <div class="block-head">
+        <h2>Page</h2>
+        <span class="hint">PNG · JPG · PDF</span>
+      </div>
+
+      <label class="drop" id="drop">
+        <input type="file" id="fileInput" accept="image/*,application/pdf" multiple hidden>
+        <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <span class="drop-title">Drop a page here</span>
+        <span class="drop-sub">or click to browse · paste with <kbd>⌘V</kbd></span>
+      </label>
+
+      <ul class="pages" id="pages"></ul>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <h2>Engine</h2>
+        <button class="link-btn" id="engineHelpBtn" type="button">compare</button>
+      </div>
+
+      <div class="engines" id="engines" role="radiogroup" aria-label="Inference engine">
+
+        <label class="engine" data-engine="browser">
+          <input type="radio" name="engine" value="browser" checked>
+          <span class="engine-body">
+            <span class="engine-row">
+              <span class="engine-name">In this browser</span>
+              <span class="tag accent">private</span>
+            </span>
+            <span class="engine-meta">Granite Docling 258M · q4 · ~385 MB once</span>
+          </span>
+        </label>
+
+        <label class="engine" data-engine="endpoint">
+          <input type="radio" name="engine" value="endpoint">
+          <span class="engine-body">
+            <span class="engine-row">
+              <span class="engine-name">Granite Docling V2</span>
+              <span class="tag">500M / 2B</span>
+            </span>
+            <span class="engine-meta">Any OpenAI-compatible endpoint</span>
+          </span>
+        </label>
+
+        <label class="engine" data-engine="sample">
+          <input type="radio" name="engine" value="sample">
+          <span class="engine-body">
+            <span class="engine-row">
+              <span class="engine-name">Sample output</span>
+              <span class="tag">instant</span>
+            </span>
+            <span class="engine-meta">Cached result, no download</span>
+          </span>
+        </label>
+
+      </div>
+
+      <div class="engine-opts" id="browserOpts">
+        <div class="opt-row">
+          <span class="opt-label">Weights</span>
+          <select id="quantSelect" class="select">
+            <option value="auto">Auto — best for this device</option>
+            <option value="q4">q4 · ~385 MB · smallest</option>
+            <option value="int8">int8 · ~410 MB · sharper</option>
+            <option value="fp16">fp16 · ~610 MB · WebGPU only</option>
+          </select>
+        </div>
+        <p class="opt-note" id="deviceNote">Checking this device…</p>
+      </div>
+
+      <div class="engine-opts" id="endpointOpts" hidden>
+        <label class="field">
+          <span class="opt-label">Base URL</span>
+          <input class="input" id="endpointUrl" type="url" placeholder="https://your-gpu-box.example.com/v1" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span class="opt-label">Model</span>
+          <input class="input" id="endpointModel" type="text" value="granite-docling-v2-500m" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span class="opt-label">API key <em>optional</em></span>
+          <input class="input" id="endpointKey" type="password" placeholder="sk-…" autocomplete="off">
+        </label>
+        <p class="opt-note">Serve it with <code>vllm serve ibm-granite/granite-docling-v2-500m</code>. The page calls it straight from your browser, so the server must allow CORS.</p>
+      </div>
+
+      <div class="engine-opts" id="sampleOpts" hidden>
+        <p class="opt-note">Shows a real parse of the demo page, cached in the app. Handy on a phone or when you just want to look around.</p>
+      </div>
+    </section>
+
+    <section class="block" id="promptBlock">
+      <div class="block-head">
+        <h2>Ask for</h2>
+        <span class="hint" id="promptHint">whole page</span>
+      </div>
+      <div class="chips" id="tasks" role="group" aria-label="Task prompt">
+        <button class="chip on" data-task="">Whole page</button>
+        <button class="chip" data-task="table">Tables</button>
+        <button class="chip" data-task="formula">Formulas</button>
+        <button class="chip" data-task="picture">Pictures</button>
+        <button class="chip" data-task="code">Code</button>
+        <button class="chip" data-task="layout">Text + boxes</button>
+        <button class="chip" data-task="detailed">Describe pictures</button>
+      </div>
+      <p class="opt-note" id="promptNote">V2 task prompts. The 258M browser model always converts the full page.</p>
+    </section>
+
+    <div class="runbar">
+      <button class="primary" id="runBtn" type="button" disabled>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="runLabel">Run</span>
+      </button>
+      <div class="runbar-meta">
+        <div class="bar" id="progressBar"><i></i></div>
+        <p class="status" id="status">Pick a page to start.</p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ───────────────────────────── stage ───────────────────────────── -->
+  <section class="stage">
+    <div class="stage-bar">
+      <div class="seg" id="viewSeg" role="tablist" aria-label="View">
+        <button role="tab" class="on" data-view="overlay">Layout</button>
+        <button role="tab" data-view="plain">Plain</button>
+      </div>
+      <div class="stage-tools">
+        <span class="page-label" id="pageLabel">—</span>
+        <div class="zoom">
+          <button class="icon-btn sm" id="zoomOut" type="button" aria-label="Zoom out">−</button>
+          <button class="zoom-val" id="zoomVal" type="button" title="Fit to width">100%</button>
+          <button class="icon-btn sm" id="zoomIn" type="button" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="canvas-wrap" id="canvasWrap">
+      <div class="empty" id="empty">
+        <p class="eyebrow">Granite Docling · DocLang</p>
+        <h1>Any page,<br><em>structured.</em></h1>
+        <p class="lede">Headings, paragraphs, tables, formulas and reading order — recovered from a single page image and returned as DocLang, Markdown, HTML or JSON.</p>
+        <div class="samples" id="samples">
+          <button class="sample-card" data-sample="report" type="button">
+            <span class="sample-thumb" id="thumbReport"></span>
+            <span class="sample-name">Quarterly report</span>
+            <span class="sample-desc">tables · headings · footnotes</span>
+          </button>
+          <button class="sample-card" data-page="paper" type="button">
+            <span class="sample-thumb" id="thumbPaper"></span>
+            <span class="sample-name">Research paper</span>
+            <span class="sample-desc">two columns · formulas</span>
+          </button>
+        </div>
+        <p class="empty-foot">Nothing leaves your device. The first run downloads the model once, then it is cached here.</p>
+      </div>
+
+      <div class="page" id="pageBox" hidden>
+        <img id="pageImg" alt="Page being parsed">
+        <div class="overlay" id="overlay"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────────────────────────── output ───────────────────────────── -->
+  <aside class="panel right">
+    <div class="out-head">
+      <div class="tabs" id="outTabs" role="tablist" aria-label="Output format">
+        <button role="tab" class="on" data-tab="preview">Preview</button>
+        <button role="tab" data-tab="markdown">Markdown</button>
+        <button role="tab" data-tab="doclang">DocLang</button>
+        <button role="tab" data-tab="json">JSON</button>
+      </div>
+      <div class="out-tools">
+        <button class="icon-btn sm" id="copyBtn" type="button" title="Copy" aria-label="Copy output">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3h-6A3.5 3.5 0 0 0 3 6.5v6A2.5 2.5 0 0 0 5.5 15"/></svg>
+        </button>
+        <button class="icon-btn sm" id="downloadBtn" type="button" title="Download" aria-label="Download output">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v1.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="out-body" id="outBody">
+      <div class="pane paper" id="pane-preview" role="tabpanel">
+        <div class="placeholder">
+          <p>Output lands here.</p>
+          <p class="muted">A parsed page, its Markdown, the raw DocLang stream and structured JSON.</p>
+        </div>
+      </div>
+      <pre class="pane code" id="pane-markdown" role="tabpanel" hidden></pre>
+      <pre class="pane code doclang" id="pane-doclang" role="tabpanel" hidden></pre>
+      <pre class="pane code" id="pane-json" role="tabpanel" hidden></pre>
+    </div>
+
+    <div class="out-stats" id="stats">
+      <span class="stat"><b>—</b> elements</span>
+      <span class="stat"><b>—</b> tables</span>
+      <span class="stat"><b>—</b> formulas</span>
+      <span class="stat"><b>—</b> ms / page</span>
+    </div>
+  </aside>
+</main>
+
+<!-- engine comparison sheet -->
+<dialog class="sheet" id="engineSheet">
+  <div class="sheet-head">
+    <h2>Which engine?</h2>
+    <button class="icon-btn sm" id="sheetClose" type="button" aria-label="Close">✕</button>
+  </div>
+  <table class="compare">
+    <thead><tr><th></th><th>258M in browser</th><th>V2 500M</th><th>V2 2B</th></tr></thead>
+    <tbody>
+      <tr><th>Runs</th><td>Your device (WebGPU / WASM)</td><td>Your endpoint</td><td>Your endpoint</td></tr>
+      <tr><th>Download</th><td>~150 MB, once</td><td>none</td><td>none</td></tr>
+      <tr><th>Accuracy<sup>†</sup></th><td>76.7%</td><td>94.0%</td><td>95.8%</td></tr>
+      <tr><th>Speed</th><td>seconds to minutes<sup>‡</sup></td><td>18.5 pages/s</td><td>10.1 pages/s</td></tr>
+      <tr><th>Offline</th><td>yes</td><td>no</td><td>no</td></tr>
+      <tr><th>Privacy</th><td>nothing uploaded</td><td>page sent to your server</td><td>page sent to your server</td></tr>
+    </tbody>
+  </table>
+  <p class="sheet-note"><sup>†</sup> Content 1 − NED pooled over 20,502 pages, from IBM's model cards. <sup>‡</sup> Depends on the device; WebGPU is 5–20× faster than WASM.</p>
+  <p class="sheet-note">There is no WebGPU build of V2 500M yet — no ONNX export exists, and the architecture is not in transformers.js. The in-browser engine therefore runs Granite Docling 258M, the previous generation. Same DocLang-ish output, much lighter.</p>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

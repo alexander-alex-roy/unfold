@@ -1,0 +1,20 @@
+<doclang><page_header><loc_39><loc_25><loc_461><loc_33><bold>Northwind Analytics</bold> Quarterly operations review · Q3 2026</page_header>
+<title><loc_39><loc_46><loc_461><loc_76>The quarter that <italic>consolidated</italic>.</title>
+<text><loc_39><loc_81><loc_244><loc_105>Volume grew faster than headcount for the third quarter running. The gains came from routing changes rather than new capacity, and they held across every region except the Nordics.</text>
+<section_header_level_1><loc_39><loc_114><loc_461><loc_118>1 · Revenue by region</section_header_level_1>
+<text><loc_39><loc_121><loc_461><loc_136>Group revenue reached <bold>€48.2 million</bold>, up 11.4% on the prior quarter and 6.1% year on year. Central Europe contributed the largest absolute increase, while the Nordics slipped on a delayed renewal that has since closed.<sup>1</sup></text>
+<table><loc_39><loc_140><loc_461><loc_190><otsl><ched><loc_39><loc_140><loc_187><loc_149>Region<ched><loc_187><loc_140><loc_277><loc_149>Q2 2026<ched><loc_277><loc_140><loc_366><loc_149>Q3 2026<ched><loc_366><loc_140><loc_461><loc_149>Change<nl><fcel><loc_39><loc_149><loc_187><loc_159>Central Europe<fcel><loc_187><loc_149><loc_277><loc_159>14.1<fcel><loc_277><loc_149><loc_366><loc_159>16.4<fcel><loc_366><loc_149><loc_461><loc_159>+16.3%<nl><fcel><loc_39><loc_159><loc_187><loc_170>North America<fcel><loc_187><loc_159><loc_277><loc_170>12.8<fcel><loc_277><loc_159><loc_366><loc_170>13.9<fcel><loc_366><loc_159><loc_461><loc_170>+8.6%<nl><fcel><loc_39><loc_170><loc_187><loc_180>United Kingdom<fcel><loc_187><loc_170><loc_277><loc_180>9.6<fcel><loc_277><loc_170><loc_366><loc_180>10.4<fcel><loc_366><loc_170><loc_461><loc_180>+8.3%<nl><fcel><loc_39><loc_180><loc_187><loc_190>Nordics<fcel><loc_187><loc_180><loc_277><loc_190>6.7<fcel><loc_277><loc_180><loc_366><loc_190>7.5<fcel><loc_366><loc_180><loc_461><loc_190>+11.9%<nl></otsl></table>
+<text><loc_39><loc_193><loc_461><loc_198>Figures in € millions, net of credits. Rounded to one decimal.</text>
+<section_header_level_1><loc_39><loc_208><loc_461><loc_212>2 · Growth model</section_header_level_1>
+<text><loc_39><loc_215><loc_461><loc_222>The planning model treats quarter-on-quarter growth as a function of routing efficiency and headcount, with a dampening term for renewal risk:</text>
+<formula><loc_39><loc_226><loc_461><loc_237>g_t = \frac{R_t - R_{t-1}}{R_{t-1}} \times \left(1 - \rho_t\right) \times 100</formula>
+<picture><loc_39><loc_242><loc_461><loc_303><caption>Revenue in € millions. Q4 2026 is the current forecast, shown at 45% opacity.</caption></picture>
+<caption><loc_39><loc_299><loc_461><loc_303>Revenue in € millions. Q4 2026 is the current forecast, shown at 45% opacity.</caption>
+<section_header_level_1><loc_39><loc_313><loc_461><loc_317>3 · Outlook</section_header_level_1>
+<text><loc_39><loc_319><loc_461><loc_334>Two assumptions carry the forecast: that the Nordics renewal holds through Q1, and that routing efficiency keeps improving at roughly half the rate seen this quarter. Neither is aggressive. Both are worth watching monthly rather than quarterly.</text>
+<text><loc_39><loc_341><loc_335><loc_360>“The constraint moved from capacity to coordination. That is a better problem to have, and a harder one to plan for.”</text>
+<section_header_level_1><loc_39><loc_369><loc_461><loc_373>4 · What we are watching</section_header_level_1>
+<unordered_list><loc_39><loc_376><loc_461><loc_401><list_item><loc_47><loc_376><loc_461><loc_384>Renewal timing in the Nordics, month by month.</list_item><list_item><loc_47><loc_384><loc_461><loc_393>Routing efficiency per lane, not per region.</list_item><list_item><loc_47><loc_393><loc_461><loc_401>Hiring plan against volume, net of attrition.</list_item></unordered_list>
+<footnote><loc_39><loc_411><loc_461><loc_416><sup>1</sup> The renewal closed on 14 October 2026, after the reporting cut-off, and will be recognised in Q4.</footnote>
+<page_footer><loc_39><loc_480><loc_461><loc_487>Northwind Analytics · Confidential Page 1 of 12</page_footer>
+</doclang>

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Docling Web — benchmark</title>
+<style>
+  body { font: 13px/1.5 ui-monospace, monospace; background: #14120f; color: #eae3d8; padding: 24px; }
+  h1 { font-size: 16px; font-weight: 600; }
+  table { border-collapse: collapse; margin-top: 12px; font-size: 11px; }
+  th, td { border: 1px solid #3a332c; padding: 5px 8px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .ok { color: #6ee7b7; } .bad { color: #fca5a5; }
+  pre { white-space: pre-wrap; color: #a8a094; }
+</style>
+</head>
+<body>
+<h1>Granite Docling 258M — in-browser benchmark</h1>
+<p id="status">starting…</p>
+<table id="out"><thead><tr>
+  <th>config</th><th>load s</th><th>pre ms</th><th>tiles</th><th>TTFT s</th><th>tok/s</th><th>tokens</th><th>heap MB</th>
+</tr></thead><tbody></tbody></table>
+<pre id="log"></pre>
+
+<script type="module">
+import { cacheInfo } from './js/engines.js';
+
+const IMG = '/samples/page1.png';
+const MAXTOK = 24;
+const CONFIGS = [
+  { id: 'q4 · 4 threads · split · 1500px', quant: 'q4', threads: 4, split: true, side: 1500 },
+  { id: 'q4 · 4 threads · no split · 1500px', quant: 'q4', threads: 4, split: false, side: 1500 },
+  { id: 'q4 · 4 threads · split · 1000px', quant: 'q4', threads: 4, split: true, side: 1000 },
+  { id: 'int8 · 4 threads · split · 1000px', quant: 'int8', threads: 4, split: true, side: 1000 },
+];
+
+const statusEl = document.getElementById('status');
+const tbody = document.querySelector('#out tbody');
+const logEl = document.getElementById('log');
+const log = (s) => { logEl.textContent += s + '\n'; };
+
+const worker = new Worker('./js/worker.js', { type: 'module' });
+let waiter = null;
+worker.onmessage = (e) => { if (waiter) waiter(e.data); };
+
+function nextOf(types) {
+  return new Promise((res) => {
+    waiter = (m) => {
+      if (types.includes(m.type)) { waiter = null; res(m); }
+    };
+  });
+}
+const send = (msg, transfer = []) => { worker.postMessage(msg, transfer); };
+
+async function bitmapAt(src, side) {
+  const blob = await fetch(src).then((r) => r.blob());
+  const bmp = await createImageBitmap(blob);
+  const s = Math.min(1, side / Math.max(bmp.width, bmp.height));
+  if (s === 1) return bmp;
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return createImageBitmap(c);
+}
+
+const rows = [];
+worker.onerror = (e) => { log('WORKER ERROR ' + e.message); window.__bench = { rows, fatal: e.message }; window.__benchDone = true; };
+const probeP = nextOf(['probe', 'error']);
+worker.postMessage({ type: 'probe', threads: 4 });
+const probe = await probeP;
+log('probe: ' + JSON.stringify(probe));
+if (probe.type === 'error') { window.__bench = { rows, fatal: probe.message }; window.__benchDone = true; throw new Error(probe.message); }
+log('webgpu in worker: ' + !!navigator.gpu + ', isolated: ' + crossOriginIsolated + ', cores: ' + navigator.hardwareConcurrency);
+
+for (const cfg of CONFIGS) {
+  statusEl.textContent = 'running ' + cfg.id;
+  const t0 = performance.now();
+  const loadP = nextOf(['ready', 'error']);
+  worker.postMessage({ type: 'load', cfg: { quant: cfg.quant, device: 'wasm', threads: cfg.threads } });
+  const loaded = await loadP;
+  if (loaded.type === 'error') { log(cfg.id + ' LOAD ERROR ' + loaded.message); rows.push({ cfg: cfg.id, error: loaded.message }); continue; }
+
+  const bmp = await bitmapAt(IMG, cfg.side);
+  const runP = nextOf(['done', 'error']);
+  worker.postMessage({ type: 'run', cfg: { quant: cfg.quant, device: 'wasm', threads: cfg.threads }, bitmap: bmp, prompt: 'Convert this page to docling.', maxTokens: MAXTOK, split: cfg.split }, [bmp]);
+  const msg = await runP;
+  if (msg.type === 'error') { log(cfg.id + ' ERROR ' + msg.message); rows.push({ cfg: cfg.id, error: msg.message }); continue; }
+  const heap = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null;
+  const row = {
+    cfg: cfg.id, loadS: +(loaded.ms / 1000).toFixed(1),
+    preMs: Math.round(msg.preMs), tiles: msg.visionTokens,
+    ttft: msg.ttft ? +(msg.ttft / 1000).toFixed(1) : null,
+    tps: +msg.tps.toFixed(2), tokens: msg.tokens, heap,
+    wallS: +((performance.now() - t0) / 1000).toFixed(1),
+  };
+  rows.push(row);
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${cfg.id}</td><td>${row.loadS ?? '—'}</td><td>${row.preMs}</td><td>${row.tiles}</td><td>${row.ttft ?? '—'}</td><td>${row.tps}</td><td>${row.tokens}</td><td>${row.heap ?? '—'}</td>`;
+  tbody.appendChild(tr);
+  log(cfg.id + ' → ' + JSON.stringify({ ...row, text: msg.text.slice(0, 120) }));
+}
+
+const cache = await cacheInfo();
+log('cache: ' + JSON.stringify(cache));
+window.__bench = { rows, probe, cache };
+window.__benchDone = true;
+statusEl.textContent = 'done';
+</script>
+</body>
+</html>
