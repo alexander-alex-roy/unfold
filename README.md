@@ -101,6 +101,11 @@ bucket, keyed by the URL the engine asked for. Range requests still go to the ne
 network-first, and the storage pill counts these files. The 54 MB LiteParse stack and the 385 MB
 Docling build now load from disk on every run after the first.
 
+**No dead air** — each chunk's model-rendered trailing silence (~0.5 s per chunk, measured) is trimmed
+to a 25 ms lead and 40 ms tail before the punctuation pause is added, so a streamed page does not
+sound like it stops and starts between sentences; the same trim runs on WAV export. A voice measured
+slower than real time (RTF > 0.7) is named in the status line with the gap it will cause.
+
 **Chunking** — sentences are grouped into prosodic chunks: a short first chunk (≤90 chars) so speech
 starts in a few hundred ms, then up to 240 chars per chunk so intonation is not reset at every full
 stop. Every chunk gets a 6 ms raised-cosine edge fade and is scaled to a −0.7 dB peak, then followed

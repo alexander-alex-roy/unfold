@@ -514,3 +514,38 @@ knob; that is the next integration, not this one.
 control under 24 px); `Male/Female/All` chips join the language chips in the studio; the level trim
 stays at −24 dBFS RMS so the int8 voices do not buzz; and the listening bar still reports first-audio
 time and RTF so “sounds bad” can be checked against a number.
+
+## V.11 Phase 4 — stop-start speech
+
+**“The TTS stops abruptly and then starts again.”** It did, and the cause was in our chunk joins, not
+the models. Each chunk is synthesized independently, and the nano and piperlite runtimes render a
+trailing silence at the end of every utterance — measured on `heartnano-dsp`, a 9.7 s streamed page
+carried silences at 0.74–0.96 s, 2.57 s, 6.13 s and 8.43–8.95 s, i.e. **about 0.5 s of dead air per
+chunk** on top of the 90 ms punctuation pause we inserted ourselves. A 13-chunk page therefore had
+~6.5 s of silence sprinkled inside it: heard as speech stopping, then starting again.
+
+| | before | after |
+| --- | --- | --- |
+| trailing silence per chunk, `heartnano-dsp` | ~0.5 s (model) + 0.09 s (ours) | trimmed to 40 ms, plus the punctuation pause |
+| leading silence per chunk | ~0.3 s | trimmed to 25 ms |
+| chunk edge fade | 6 ms | 3 ms |
+| chunk count, demo page | 13 | 13 (whole sentences, V.9) |
+| total dead air, demo page | ~6.5 s | ~0.7 s |
+
+`trimSilence()` in `js/speak.js` finds the first and last sample above −48 dBFS (−0.004) and keeps a
+25 ms lead and 40 ms tail so plosives and fricatives are not clipped; `faded()` then applies the gain
+trim and the short edge fade to the trimmed body. This runs on the streamed path and on WAV export, so
+the file matches what was heard.
+
+**Slow voices still pause, physically.** A voice measured slower than real time cannot fill a stream:
+chunk N+1 is synthesized while N plays, and when that takes longer than N's audio the page runs dry.
+`synthesize()` now reads the recorded RTF for the chosen voice and, above 0.7×, says so in the status
+line by name (“heart synthesizes at 2.3× real time on this device — sentences will pause between
+chunks; heartnano-dsp is 0.08×”) instead of leaving the gap unexplained. The default is
+`heartnano-dsp` at RTF 0.07, and the studio's **Use the least robotic voice** picks by measured
+character, not by size.
+
+**What this does not fix.** Urdu's neural voice is 443,402 parameters: trimming silence makes it
+continuous, not natural. The honest fix for “Urdu sounds bad” is a bigger Urdu model, which is a new
+family, not a knob. The English male voice has the same shape: a real `am_michael`/Piper `ryan`
+family is the next integration; the `deep` character is a pitch shift.

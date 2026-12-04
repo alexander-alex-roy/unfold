@@ -101,8 +101,23 @@ const clampPitch = (p) => Math.min(1.15, Math.max(0.85, Number(p) || 1));
  *  +11 dB lifts its quantization noise into the same band as the formants,
  *  which is heard as harshness. A −21 dBFS RMS target with a +6.8 dB gain cap
  *  and a soft knee above 0.9 peak keeps chunks consistent without that. */
-function faded(pcm, sampleRate, ms = 6) {
-  const out = new Float32Array(pcm);
+/** Trim the silence the model leaves at each edge of a chunk. A single pass
+ *  keeps its trailing silence because it ends the utterance; a streamed page
+ *  would keep one per chunk and sound like it stops and restarts, which is
+ *  exactly what it was doing: measured trailing silence was ~0.5 s per chunk.
+ *  A 25 ms lead and 40 ms tail stay so plosives and fricatives survive. */
+function trimSilence(pcm, sampleRate, { lead = 25, tail = 40, threshold = 0.004 } = {}) {
+  let a = 0, b = pcm.length - 1;
+  while (a < pcm.length && Math.abs(pcm[a]) < threshold) a++;
+  while (b > a && Math.abs(pcm[b]) < threshold) b--;
+  if (a >= b) return pcm;
+  const l = Math.max(0, a - Math.round(sampleRate * lead / 1000));
+  const t = Math.min(pcm.length, b + Math.round(sampleRate * tail / 1000));
+  return pcm.slice(l, t);
+}
+
+function faded(pcm, sampleRate, ms = 3) {
+  const out = new Float32Array(trimSilence(pcm, sampleRate));
   let peak = 0, sum = 0;
   for (let i = 0; i < out.length; i++) {
     const v = out[i];
@@ -370,6 +385,19 @@ export class Reader {
     if (target.model === 'system') {
       return this.synthesizeSystem(clean, target);
     }
+    // A voice measured slower than real time cannot fill a streamed page: it
+    // synthesizes chunk N+1 while N plays, and when that takes longer than N's
+    // audio the page runs dry and sounds like it stops and restarts. Say so,
+    // and point at the fast voice that is already the default.
+    const perf = perfLabel(target.model, target.voiceId);
+    const lastRtf = Number(perf?.rtf) || 0;
+    if (lastRtf > 0.7) {
+      this.onState({
+        playing: true, stage: 'loading',
+        warning: `${target.name || target.voiceId} synthesizes at ${lastRtf.toFixed(1)}× real time on this device — sentences will pause between chunks. heartnano-dsp is 0.08× and is the default.`,
+      });
+    }
+
     const chunks = chunksOf(clean, { max: this.limits.chars });
     const parts = [];
     let sr = 24000;
