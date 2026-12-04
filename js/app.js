@@ -858,10 +858,14 @@ window.unfold = {
   get text() { return readText; },
   get docId() { return S.docId; },
   get parsed() { return S.parsed; },
+  get lastSano() { return S.lastSano || null; },
   get library() { return library; },
   get assistant() { return assistant; },
 };
-studio.load().then(() => studio.populateSelects()).catch((err) => {
+studio.load().then(() => {
+  studio.populateSelects();
+  if (studio.selection?.model === 'sanotts' && studio.selection.voice) S.lastSano = studio.selection.voice;
+}).catch((err) => {
   console.warn('voice studio:', err);
 });
 setPlayIcon('idle');

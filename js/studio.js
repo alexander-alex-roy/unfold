@@ -10,7 +10,7 @@ import {
 import {
   installedVoices, storageSummary, removeVoice, clearAll, persist, quota,
 } from './tts/store.js';
-import { RUNTIME_BYTES, MODELS, modelById, probeDevice, recommendModel } from './tts/models.js';
+import { RUNTIME_BYTES, MODELS, modelById, probeDevice, recommendModel, recommendVoice } from './tts/models.js';
 import {
   listCustomModels, saveCustomModel, deleteCustomModel,
   listProfiles, saveProfile, deleteProfile,
@@ -67,7 +67,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     lang: 'all',
     busy: false,
     bench: [],
-    selected: readSaved() || { model: 'sanotts', voice: 'heartnano', lang: null },
+    selected: readSaved() || { model: 'sanotts', voice: null, lang: null },
   };
 
   function readSaved() {
@@ -146,7 +146,10 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     ui.voiceSel.innerHTML = list.length
       ? list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.langLabel || v.lang)}${v.bytes ? ' · ' + kb(v.bytes) : ''}${v.profileId ? ' ★' : ''}${v.quality ? ' · ' + esc(v.quality) : ''}</option>`).join('')
       : '<option value="">No voices — import one</option>';
-    const pick = list.find((v) => v.id === want) || list[0];
+    // No saved choice: take the measured recommendation for this device (heart
+    // on a 4 GB+ machine, heartnano on a tight phone), not whatever is first.
+    const rec = want ? null : (model === 'sanotts' ? recommendVoice(lang, state.device || {}, state.installed) : null);
+    const pick = list.find((v) => v.id === want) || (rec && list.find((v) => v.id === rec)) || list[0];
     if (pick) ui.voiceSel.value = pick.id;
     state.lang = lang;
     state.selected = { model, voice: ui.voiceSel.value, lang };
