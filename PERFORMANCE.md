@@ -380,3 +380,63 @@ so the saved position is a real index, not a scroll guess.
   library matters.
 - Camera capture is a file input with `capture="environment"`. It opens the phone camera without
   permissions plumbing, but it cannot preview or crop before OCR — one photo per tap.
+
+## V.8 Phase 4 — speech quality, rate, and the silent-play bug
+
+The report was “sanoTTS sounds robotic and some options do not work”. Three separate causes, all
+measured here on 2 cores / 8 GB / no WebGPU, headless Chromium 158, voice weights from the Cache API.
+
+**1. The default voice was the robot.** `recommendVoice()` picked the smallest voice that fit, which
+is `heartnano` everywhere — 294K parameters, int8, 345 KB. It is 20× smaller than `heart` (2.27M, f32,
+9.1 MB) and it sounds it: 36% of its energy sits in 100–200 Hz (muddy, boomy formants) against 23.5%
+for `heart`, which is within a point of the Piper `amy` voice. The default is now `heart` on any
+device reporting 4 GB or more; `heartnano` stays for a genuinely tight phone. Both voices carry a
+measured quality label in the picker and the studio (“fastest · most robotic” vs “f32 · fuller, ~6×
+real time”), and the studio has a **Use the least robotic voice** button that ranks full-precision
+voices above int8 whatever their parameter count.
+
+**2. The output was quiet and the joins clicked.** The nano voices leave roughly −8 dB of headroom
+(measured peak 0.40 of full scale), which reads as muffled and makes the int8 buzz more audible.
+
+| | before | after |
+| --- | --- | --- |
+| peak sample, heart, 3 sentences | 0.40 | **0.92** (−0.7 dBFS) |
+| chunk edge at a join | first/last sample non-zero (step) | 6 ms raised-cosine fade → 0.0000 |
+| pause after “.” / “,” | fixed | 90 / 45 ms, from the chunk's own punctuation |
+| sentences per chunk | 1 (26 chunks for the demo page) | grouped, max 240 chars (13 chunks) |
+| first chunk | one sentence | ≤90 chars, so time-to-first-audio stays short |
+
+Chunking is prosodic, not cosmetic: `sentencesOf()` still respects `.!?۔؟`, then `chunksOf()` groups
+short sentences so intonation is not reset at every full stop, keeping a short first chunk for TTFA.
+Every chunk is faded and levelled to the same peak, so a streamed page sounds like one voice rather
+than several.
+
+**3. “Some options do not work” was mostly a suspended AudioContext.** `speak()` created/resumed the
+context only after awaiting a voice download, which spends Safari's user-activation window; playback
+then scheduled into a frozen clock, reported `playing: true`, and stayed silent forever. The click
+handler now resumes the context synchronously before any `await`, `speak()` waits up to 1.5 s for
+`running` and otherwise arms a one-shot pointer/key gesture and says “Audio needs one tap on the
+page” instead of pretending to play. Measured: context state `suspended` → warning, first tap →
+`running` + `resumed` state.
+
+**Rate is now a real option**, next to the voice picker and persisted in `unfold.rate.v1`:
+0.85× / 1× / 1.15× / 1.3×. Piperlite voices apply it natively (duration changes, pitch does not); the
+nano voices apply it as playback rate and the picker says pitch shifts. Changing it mid-page
+re-synthesizes from the current chunk (`restartAt` with the new rate), and WAV export resamples
+offline so the file lasts what the page lasts (and now includes the same punctuation gaps).
+
+Verified with the real functions in the page, not stubs:
+
+| check | result |
+| --- | --- |
+| heart 3 sentences, rate 1 | 7.24 s PCM, 3 chunks, peak 0.92 |
+| same at rate 1.3 | 5.59 s (0.77×, i.e. 1/1.3), peak 0.92 |
+| amy 3 sentences, rate 1 → 1.3 | 3.73 s → 2.98 s |
+| WAV export at 1.3 | 44-byte header + 24 kHz mono, duration matches streamed |
+| the 3 tabs / studio buttons | Models 7, Voices 32, Custom 5, Bench 3 controls render, 0 errors |
+| best-voice | selects `heart` on an 8 GB device, status names its precision |
+| playback controls | play → pause (`ctx.suspended`) → resume → next → prev → stop, resume index kept |
+
+Remaining honest limits: the nano voices have no duration knob, so their rate shifts pitch; `heart`
+costs 9.1 MB on first use where `heartnano` costs 345 KB; and int8 is still the right choice on a
+phone with 2 GB.

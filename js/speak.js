@@ -58,6 +58,71 @@ export function sentencesOf(text, maxChars = 240) {
   return out;
 }
 
+/** Sentences, then grouped into prosodic chunks: one short chunk first so
+ *  speech starts fast, then longer chunks so intonation is not reset at every
+ *  full stop. Sentence boundaries and final punctuation are preserved. */
+export function chunksOf(text, { max = 240, firstMax = 90 } = {}) {
+  const sentences = sentencesOf(text, max);
+  if (sentences.length < 2) return sentences;
+  const out = [];
+  let buf = '';
+  for (const sentence of sentences) {
+    const cap = out.length === 0 ? firstMax : max;
+    if (buf && (buf.length + 1 + sentence.length) > cap) { out.push(buf); buf = sentence; }
+    else buf = buf ? buf + ' ' + sentence : sentence;
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+const clampRate = (r) => Math.min(1.6, Math.max(0.7, Number(r) || 1));
+
+/** Raised-cosine edge fades and a level lift. Chunks are synthesized
+ *  independently, so without the fades every join is a step from one waveform
+ *  to another — the click that makes streamed speech sound chopped. The nano
+ *  voices also leave about −8 dB of headroom, which reads as muffled; scaling
+ *  each chunk to a common peak makes them sound like one voice, not several. */
+function faded(pcm, sampleRate, ms = 6) {
+  const out = new Float32Array(pcm);
+  let peak = 0;
+  for (let i = 0; i < out.length; i++) { const a = out[i] < 0 ? -out[i] : out[i]; if (a > peak) peak = a; }
+  if (peak > 0.02 && peak < 0.95) {
+    const gain = Math.min(4, 0.92 / peak);
+    for (let i = 0; i < out.length; i++) out[i] *= gain;
+  }
+  const n = Math.max(1, Math.round(sampleRate * ms / 1000));
+  if (out.length < n * 2 + 1) return out;
+  for (let i = 0; i < n; i++) {
+    const g = 0.5 - 0.5 * Math.cos(Math.PI * i / n);
+    out[i] *= g;
+    out[out.length - 1 - i] *= g;
+  }
+  return out;
+}
+
+/** Linear resampling, used for WAV export at a speed the model cannot do
+ *  natively. `speed` > 1 is shorter and higher. Playback uses the source's own
+ *  playbackRate instead. */
+function resampled(pcm, speed) {
+  const n = Math.max(1, Math.round(pcm.length / speed));
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = i * speed;
+    const j = Math.floor(x);
+    const t = x - j;
+    out[i] = pcm[j] * (1 - t) + pcm[Math.min(pcm.length - 1, j + 1)] * t;
+  }
+  return out;
+}
+
+const PAUSE_AFTER = [['?', 120], ['!', 110], ['؟', 120], ['۔', 95], ['.', 90], [';', 70], [':', 60], [',', 45], ['،', 45]];
+
+function pauseAfter(text) {
+  const end = String(text || '').trim().slice(-1);
+  for (const [ch, ms] of PAUSE_AFTER) if (end === ch) return ms;
+  return 55;
+}
+
 export class Reader {
   constructor() {
     this.urdu = null;
@@ -178,7 +243,7 @@ export class Reader {
 
   /* ── resolution ──────────────────────────────────────────── */
 
-  resolve({ model = 'sanotts', voice, lengthScale } = {}) {
+  resolve({ model = 'sanotts', voice, lengthScale, rate } = {}) {
     const list = this.voices(model);
     const m = modelById(model) || this.customModels.find((x) => x.id === model);
     const chosen = list.find((v) => v.id === voice) || list.find((v) => v.id === m?.defaultVoice) || list[0];
@@ -187,21 +252,21 @@ export class Reader {
       const p = chosen.profile;
       return {
         model: p.model, voiceId: p.voice, name: p.name,
-        lengthScale: lengthScale ?? p.lengthScale, rate: p.rate ?? 1,
+        lengthScale: lengthScale ?? p.lengthScale, rate: clampRate(rate ?? p.speed ?? 1),
         profile: p,
       };
     }
-    if (model === 'system') return { model: 'system', voiceId: chosen?.id, systemName: chosen?.id, lang: chosen?.lang, rate: chosen?.rate ?? 1 };
-    if (model === 'urdu-nano') return { model: 'urdu-nano', voiceId: 'urdu-nano', name: 'Urdu (M2)', lengthScale };
+    if (model === 'system') return { model: 'system', voiceId: chosen?.id, systemName: chosen?.id, lang: chosen?.lang, rate: clampRate(rate ?? chosen?.rate ?? 1) };
+    if (model === 'urdu-nano') return { model: 'urdu-nano', voiceId: 'urdu-nano', name: 'Urdu (M2)', lengthScale, rate: clampRate(rate) };
     if (model !== 'sanotts') {
       const d = chosen?.descriptor;
       const cm = this.customModels.find((x) => x.id === model);
       return {
         model, voiceId: d?.key || cm?.voices?.[0]?.key, descriptor: d || cm?.voices?.[0],
-        name: chosen?.name, lengthScale: lengthScale ?? d?.lengthScale,
+        name: chosen?.name, lengthScale: lengthScale ?? d?.lengthScale, rate: clampRate(rate),
       };
     }
-    return { model: 'sanotts', voiceId: chosen?.id || 'heartnano', name: chosen?.id, lengthScale };
+    return { model: 'sanotts', voiceId: chosen?.id || 'heartnano', name: chosen?.id, lengthScale, rate: clampRate(rate) };
   }
 
   sanoEngine(onProgress) {
@@ -245,7 +310,11 @@ export class Reader {
     if (!descriptor) throw new Error(`No voice named "${target.voiceId}".`);
     if (!engine.loaded.has(descriptor.key)) await this.checkRoom(descriptor);
     await this.fit(engine, descriptor.key, opts);
-    const res = await engine.speak(text, { voice: descriptor, lengthScale: target.lengthScale });
+    // piperlite has a native duration knob: a larger lengthScale is slower, so
+    // speed is its reciprocal. No pitch shift, unlike resampling.
+    const base = Number(target.lengthScale ?? descriptor.lengthScale) || 1;
+    const scale = base / clampRate(opts.rate);
+    const res = await engine.speak(text, { voice: descriptor, lengthScale: scale });
     return { ...res, model: target.model, rtf: res.seconds ? res.synthMs / 1000 / res.seconds : 0 };
   }
 
@@ -255,20 +324,34 @@ export class Reader {
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
     if (!clean) throw new Error('Nothing to read yet.');
     const target = this.resolve(opts);
+    const rate = clampRate(opts.rate ?? target.rate);
     const t0 = now();
     if (target.model === 'system') {
       return this.synthesizeSystem(clean, target);
     }
-    const chunks = sentencesOf(clean, this.limits.chars);
+    const chunks = chunksOf(clean, { max: this.limits.chars });
     const parts = [];
     let sr = 24000;
     let synthMs = 0;
     let g2pMs = 0;
     let phonemes = 0;
     let bytes = 0;
-    for (const chunk of chunks) {
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
       const r = await this.synthesizeChunk(chunk, target, opts);
-      parts.push(r.pcm);
+      // Models without a duration knob are resampled here instead, so the
+      // exported WAV lasts as long as the streamed playback does.
+      const native = target.model === 'sanotts'
+        && (target.descriptor?.runtime || this.descriptorFor(target)?.runtime) !== 'snt_nano';
+      const pcm = faded(r.pcm, r.sampleRate);
+      const body = rate !== 1 && !native ? resampled(pcm, rate) : pcm;
+      // The same punctuation pause the streamed path inserts, so an exported
+      // WAV lasts what the spoken page lasts instead of running sentences together.
+      const gap = i === chunks.length - 1 ? 0 : Math.round(r.sampleRate * pauseAfter(chunk) / 1000);
+      if (!gap) { parts.push(body); continue; }
+      const withGap = new Float32Array(body.length + gap);
+      withGap.set(body, 0);
+      parts.push(withGap);
       sr = r.sampleRate;
       synthMs += r.synthMs || 0;
       g2pMs += r.g2pMs || 0;
@@ -350,7 +433,7 @@ export class Reader {
       return r;
     }
 
-    const sentences = sentencesOf(clean, this.limits.chars);
+    const sentences = chunksOf(clean, { max: this.limits.chars });
     if (!sentences.length) throw new Error('Nothing to read yet.');
     for (const s of sentences) {
       if (scriptOf(s) === 'arabic' && /\d/.test(s)) {
@@ -361,10 +444,14 @@ export class Reader {
     }
 
     const ctx = this.audioCtx();
-    // Browsers start an AudioContext suspended until a gesture. Resume, but
-    // never hang the reader on a policy decision: if it stays suspended the
-    // sources are still scheduled and start the moment it is allowed.
-    if (ctx.state === 'suspended') await Promise.race([ctx.resume().catch(() => {}), sleep(300)]);
+    // Browsers start an AudioContext suspended until a gesture. If a resume
+    // does not stick, arm a one-shot gesture resume and say so, instead of
+    // playing silently into a frozen clock and leaving the UI stuck on play.
+    let blocked = false;
+    if (ctx.state === 'suspended') {
+      await Promise.race([ctx.resume().catch(() => {}), this.untilState(ctx, 'running', 1500)]);
+      if (ctx.state !== 'running') { blocked = true; this.armGesture(ctx); }
+    }
 
     const from = Math.max(0, Math.min(sentences.length - 1, Number(opts.from) || 0));
     const run = {
@@ -374,6 +461,11 @@ export class Reader {
     this.run = run;
     this.playing = true;
     this.paused = false;
+    if (blocked) {
+      this.onState({ playing: true, blocked: true, warning: 'Audio needs one tap on the page — tap Play again or press space.' });
+      const clear = () => { if (ctx.state === 'running') { ctx.removeEventListener('statechange', clear); this.onState({ playing: this.playing, resumed: true }); } };
+      ctx.addEventListener('statechange', clear);
+    }
 
     // Resolve once the first sentence is scheduled so the UI can react; the
     // rest keeps going in the background and reports through onState.
@@ -390,7 +482,7 @@ export class Reader {
 
   async playRun(run) {
     const ctx = this.ctx;
-    const sr = 24000;   // first chunk's rate wins for reporting; buffers carry their own
+    const rate = clampRate(run.opts.rate);
     let nextAt = ctx.currentTime + 0.06;
     let played = 0;
 
@@ -418,15 +510,24 @@ export class Reader {
       if (run.stop) return;
 
       const buffer = ctx.createBuffer(1, res.pcm.length, res.sampleRate);
-      buffer.copyToChannel(res.pcm, 0);
+      // 6 ms raised-cosine edges kill the click at every chunk join; the gap
+      // after the sentence is the punctuation's own pause, not a fixed hold.
+      buffer.copyToChannel(faded(res.pcm, res.sampleRate), 0);
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.connect(ctx.destination);
+      // snt_nano has no duration knob, so speed is the source's playbackRate
+      // (it shifts pitch slightly, and the UI says so). piperlite was already
+      // synthesized at the requested duration.
+      const nativeRate = target.model === 'sanotts'
+        && (target.descriptor?.runtime || this.descriptorFor(target)?.runtime) !== 'snt_nano';
+      if (!nativeRate) src.playbackRate.value = rate;
       const at = Math.max(ctx.currentTime + 0.03, nextAt);
       src.start(at);
-      nextAt = at + buffer.duration;
+      const spoken = buffer.duration / (nativeRate ? 1 : rate);
+      nextAt = at + spoken + pauseAfter(text) / 1000;
       run.sources.push(src);
-      played += buffer.duration;
+      played += spoken;
       src.onended = () => {
         const idx = run.sources.indexOf(src);
         if (idx >= 0) run.sources.splice(idx, 1);
@@ -482,6 +583,36 @@ export class Reader {
       if (left <= 0) return;
       await sleep(Math.min(120, Math.max(20, left * 1000)));
     }
+  }
+
+  /** Resolve when the context reaches `want`, or after `ms` — whichever first. */
+  untilState(ctx, want, ms) {
+    if (ctx.state === want) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (ok) => { if (done) return; done = true; clearTimeout(timer); ctx.removeEventListener('statechange', on); resolve(ok); };
+      const on = () => { if (ctx.state === want) finish(true); };
+      const timer = setTimeout(() => finish(ctx.state === want), ms);
+      ctx.addEventListener('statechange', on);
+    });
+  }
+
+  /** A suspended AudioContext only starts after a real gesture. Remember the
+   *  listener so a stray tap does not leak one per utterance. */
+  armGesture(ctx) {
+    if (this.gesture) return;
+    const go = () => this.gesture && (this.disarmGesture(), ctx.resume().catch(() => {}));
+    this.gesture = go;
+    window.addEventListener('pointerdown', go, true);
+    window.addEventListener('keydown', go, true);
+  }
+
+  disarmGesture() {
+    const go = this.gesture;
+    if (!go) return;
+    this.gesture = null;
+    window.removeEventListener('pointerdown', go, true);
+    window.removeEventListener('keydown', go, true);
   }
 
   /** Skip to the next sentence (starts it immediately). */

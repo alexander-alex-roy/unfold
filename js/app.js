@@ -47,7 +47,7 @@ const el = {
   studioBtn: $('#studioBtn'), listenMeta: $('#listenMeta'), installBtn: $('#installBtn'), updateToast: $('#updateToast'), updateReload: $('#updateReload'),
   libraryBtn: $('#libraryBtn'), assistantBtn: $('#assistantBtn'), readBtn: $('#readBtn'), markBtn: $('#markBtn'),
   librarySheet: $('#librarySheet'), libraryClose: $('#libraryClose'), librarySearch: $('#librarySearch'),
-  cameraInput: $('#cameraInput'), scanBtn: $('#scanBtn'), readBar: $('#readBar'),
+  cameraInput: $('#cameraInput'), scanBtn: $('#scanBtn'), readBar: $('#readBar'), rateSel: $('#rateSel'),
   firstRun: $('#firstRun'), firstRunClose: $('#firstRunClose'),
   assistantSheet: $('#assistantSheet'), assistantClose: $('#assistantClose'),
   readSheet: $('#readSheet'), readClose: $('#readClose'),
@@ -619,6 +619,7 @@ reader.onState = (st) => {
     persistPosition();
   }
   if (st.stage === 'loading') el.listenMeta.textContent = 'Loading the voice…';
+  else if (st.resumed) el.listenMeta.textContent = 'Playing…';
   else if (st.warning) el.listenMeta.textContent = st.warning;
   else if (st.error) el.listenMeta.textContent = `Speech failed: ${st.error}`;
   else if (st.system) el.listenMeta.innerHTML = `System voice · <b>${st.voice}</b>`;
@@ -644,22 +645,31 @@ el.playBtn.addEventListener('click', async () => {
     return;
   }
   try {
-    const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heartnano' };
+    // Safari only starts an AudioContext inside the gesture that created the
+    // page's first sound. Awaiting a 9 MB voice download first spends that
+    // activation, and playback then stays silent while claiming to play, so
+    // create and resume the context here, synchronously, before any await.
+    try { reader.audioCtx().resume().catch(() => {}); } catch {}
+    const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heart' };
     const from = S.resumeAt;
     S.resumeAt = null;
     // A pronunciation correction is a whole-word substitution, applied after
     // the text is final and before the phonemizer sees it.
     const spoken = applyPronunciation(readText);
     const settings = reading?.settings?.() || S.reading;
+    const rate = Number(el.rateSel?.value) || 1;
     const route = settings.mixedRoute === false ? null : (chunk) => {
       const lang = detectLanguage(chunk).lang;
       if (lang === 'ur' || lang === 'ar' || lang === 'fa') {
         return model === 'urdu-nano' ? null : { model: 'urdu-nano', voice: 'urdu-nano' };
       }
-      if (model === 'urdu-nano') return { model: 'sanotts', voice: 'heartnano' };
+      // English on an Urdu page goes back to the voice the user actually
+      // picked, not to the smallest model — routing to heartnano was feeding
+      // Latin sentences to the most robotic voice on every bilingual page.
+      if (model === 'urdu-nano') return { model: 'sanotts', voice: S.lastSano || 'heart' };
       return null;
     };
-    await reader.speak(spoken, { model, voice, from: from ?? 0, route });
+    await reader.speak(spoken, { model, voice, from: from ?? 0, route, rate });
   } catch (err) {
     el.listenMeta.textContent = err.message || 'Speech failed.';
     reader.onState({ playing: false });
@@ -667,15 +677,34 @@ el.playBtn.addEventListener('click', async () => {
 });
 
 el.stopBtn.addEventListener('click', () => { reader.stop(); if (el.readBar) el.readBar.style.transform = 'scaleX(0)'; });
+try {
+  const savedRate = Number(localStorage.getItem('unfold.rate.v1'));
+  if ([0.85, 1, 1.15, 1.3].includes(savedRate)) el.rateSel.value = String(savedRate);
+} catch {}
+el.rateSel.addEventListener('change', async () => {
+  try { localStorage.setItem('unfold.rate.v1', el.rateSel.value); } catch {}
+  const rate = Number(el.rateSel.value) || 1;
+  const run = reader.run;
+  if (reader.playing && run) {
+    // The rate is baked into each synthesized chunk, so a running page has to
+    // be re-synthesized from here for the change to be audible now.
+    run.opts.rate = rate;
+    setStatus(`Speaking rate ${rate}× — continuing from sentence ${run.index + 1}.`);
+    await reader.restartAt(run, run.index);
+    return;
+  }
+  setStatus(`Speaking rate ${rate}×.`);
+});
 el.prevBtn.addEventListener('click', () => reader.prev());
 el.nextBtn.addEventListener('click', () => reader.next());
 
 async function downloadWav() {
   if (!readText) return;
-  const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heartnano' };
+  const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heart' };
+  const rate = Number(el.rateSel?.value) || 1;
   el.listenMeta.textContent = 'Synthesizing the whole page to WAV…';
   try {
-    const blob = await reader.wavBlob(readText, { model, voice });
+    const blob = await reader.wavBlob(readText, { model, voice, rate });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'page.wav';
@@ -696,7 +725,12 @@ studio = createStudio({
   reader,
   getText: () => readText,
   setStatus,
-  onVoiceChanged: () => { if (reader.playing) reader.stop(); },
+  onVoiceChanged: (sel) => {
+    // Remember the English voice the user chose: mixed pages route their Latin
+    // sentences back to it instead of to a hard-coded smallest model.
+    if (sel?.model === 'sanotts' && sel.voice) S.lastSano = sel.voice;
+    if (reader.playing) reader.stop();
+  },
 });
 
 /* ── workspace: library, assistant, reading ──────────────── */

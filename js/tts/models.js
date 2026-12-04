@@ -111,6 +111,7 @@ export function voicesOf(modelId) {
       langLabel: v.langLabel,
       params: (v.frontFloats + v.decFloats) || null,
       precision: v.precision,
+      quality: v.quality || '',
       bytes: actualBytes(v),
       f32: weightBytesAt(v, 32),
       f16: weightBytesAt(v, 16),
@@ -219,7 +220,12 @@ export function recommendModel(device) {
   return 'system';
 }
 
-/** Best voice for a language on this device, skipping voices that do not fit. */
+/** Best voice for a language on this device, skipping voices that do not fit.
+ *  The default matters for how the app sounds: heartnano is 294K int8 and is
+ *  measurably the most robotic voice (36% of energy packed into 100–200 Hz,
+ *  muddy formants). Where there is memory for it, heart (2.27M f32, 9.1 MB)
+ *  is the better default and still runs several times faster than real time.
+ */
 export function recommendVoice(lang, device, installed = new Map()) {
   const pool = SANOTTS_VOICES.filter((v) => v.lang === lang);
   if (!pool.length) return null;
@@ -227,6 +233,8 @@ export function recommendVoice(lang, device, installed = new Map()) {
   const have = pool.filter((v) => installed.has(v.key));
   const owned = have.find(fits) || have[0];
   if (owned) return owned.key;
+  const fuller = pool.find((v) => v.key === 'heart');
+  if (fuller && (device.mem || 4) >= 4) return fuller.key;
   const small = pool.filter(fits).sort((a, b) => actualBytes(a) - actualBytes(b))[0];
   return (small || pool.sort((a, b) => actualBytes(a) - actualBytes(b))[0]).key;
 }

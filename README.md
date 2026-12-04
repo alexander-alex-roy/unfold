@@ -74,11 +74,24 @@ of PCM.
 - **English and 14 other languages** — the [sanoTTS](https://github.com/Ampixa/sanoTTS) WebAssembly
   runtime: 28 voices from 510K to 2.27M parameters, 337 KB to 9.1 MB of weights each, fetched per
   voice on first use and kept in the Cache API. The runtime itself is ~3.8 MB once (eSpeak NG
-  phonemizer included).
+  phonemizer included). The default English voice is **heart** (2.27M params, f32, 9.1 MB) on any
+  device with 4 GB or more: heartnano is 345 KB and 26× faster, but it is int8 and it sounds it.
+  The studio labels each voice and has a **Use the least robotic voice** button.
 - **Urdu** — a 443,402-parameter neural voice (Nano Urdu TTS), ~1.6 MB of WASM plus weights, running
   on the CPU at RTF ≈ 0.07. It speaks Urdu script only, so English text routes elsewhere.
 - **System voice** — the Web Speech API. Zero download, offline where the platform provides local
   voices. The fallback when no neural voice fits.
+
+**Speed** — the rate picker next to the voice select (0.85×, 1×, 1.15×, 1.3×) is remembered and
+applies mid-page: piperlite voices change duration natively (length-scale, no pitch shift), the nano
+voices use the source's playback rate and shift pitch slightly, which the picker says. WAV export
+uses the same rate (resampled offline).
+
+**Chunking** — sentences are grouped into prosodic chunks: a short first chunk (≤90 chars) so speech
+starts in a few hundred ms, then up to 240 chars per chunk so intonation is not reset at every full
+stop. Every chunk gets a 6 ms raised-cosine edge fade and is scaled to a −0.7 dB peak, then followed
+by a pause taken from its final punctuation (45 ms after a comma, 90–120 ms after a full stop), so
+joins do not click and the output is not muffled.
 
 **Voice studio** (sliders button next to the voice pickers) manages models, voices, downloads and
 custom packs. It shows measured sizes, parameter counts, per-precision estimates (FP32/FP16/INT8/INT4

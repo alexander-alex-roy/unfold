@@ -144,7 +144,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     const list = all.filter((v) => !lang || v.lang === lang);
     const want = state.selected.model === model ? state.selected.voice : null;
     ui.voiceSel.innerHTML = list.length
-      ? list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.langLabel || v.lang)}${v.bytes ? ' · ' + kb(v.bytes) : ''}${v.profileId ? ' ★' : ''}</option>`).join('')
+      ? list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.langLabel || v.lang)}${v.bytes ? ' · ' + kb(v.bytes) : ''}${v.profileId ? ' ★' : ''}${v.quality ? ' · ' + esc(v.quality) : ''}</option>`).join('')
       : '<option value="">No voices — import one</option>';
     const pick = list.find((v) => v.id === want) || list[0];
     if (pick) ui.voiceSel.value = pick.id;
@@ -172,6 +172,11 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
           ${['minimal', 'low', 'mobile', 'standard', 'desktop', 'high'].map((t) => `<option value="${t}"${t === tier ? ' selected' : ''}>${t}${t === 'standard' ? ' (auto default)' : ''}</option>`).join('')}
         </select>
         <span class="opt-note">Chunk ${reader.limits.chars} chars · ${reader.limits.lookahead}s lookahead · max ${reader.limits.maxLoadedVoices} voice(s) in memory</span>
+      </div>
+      <div class="studio-row">
+        <span class="opt-label">Sound</span>
+        <button class="chip" data-act="best-voice" type="button">Use the least robotic voice</button>
+        <span class="opt-note">int8 voices (heartnano) are the smallest and the most robotic. f32 voices (heart, amy, hfc, kristin) are 9–10 MB and full-bodied. The rate picker sits next to the voice picker.</span>
       </div>
       <div class="studio-row">
         <button class="chip" id="studioPersist" type="button">Keep models on this device</button>
@@ -251,7 +256,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
         <td class="vname">${esc(v.name)}${v.profileId ? ' <span class="tag">custom</span>' : ''}</td>
         <td>${esc(v.langLabel || v.lang)}</td>
         <td>${v.params ? num(v.params) : '—'}</td>
-        <td>${esc(v.precision)}</td>
+        <td>${esc(v.precision)}${v.quality ? `<br><em class="muted">${esc(v.quality)}</em>` : ''}</td>
         <td>${v.bytes ? kb(v.bytes) : '0 B'}</td>
         <td class="vstatus">${status}</td>
         <td class="vact">
@@ -776,7 +781,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
       const words = scriptLang(model) === 'ur'
         ? 'یہ آواز ایسی سنائی دیتی ہے۔'
         : 'This is how this voice sounds.';
-      await reader.speak(words, { model, voice });
+      await reader.speak(words, { model, voice, rate: Number(document.querySelector('#rateSel')?.value) || 1 });
     } catch (err) {
       setStatus(err.message || 'Preview failed.', 'err');
     }
@@ -854,6 +859,25 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     }
     else if (act === 'install-small') await install('sanotts', 'heartnano', btn);
     else if (act === 'builtin') setStatus('Nano Urdu ships with the app — no download.');
+    else if (act === 'best-voice') {
+      const lang = state.selected.lang || 'en';
+      const pool = reader.voices(state.selected.model || 'sanotts').filter((v) => v.lang === lang);
+      // Rank by what actually helps: a full-precision voice first, then the
+      // one the catalogue marks as fuller, then size. int8 is last whatever
+      // its parameter count, because quantization is what makes it buzz.
+      const score = (v) => (/fuller/.test(v.quality || '') ? 3 : 0)
+        + (v.precision && v.precision !== 'int8' ? 2 : 0)
+        + Math.min(1, (v.params || 0) / 2_000_000);
+      const best = pool.slice().sort((a, b) => score(b) - score(a))[0];
+      if (best) {
+        state.selected = { model: best.model, voice: best.id, lang: best.lang || lang };
+        saveChoice();
+        populateSelects();
+        onVoiceChanged?.(state.selected);
+        setStatus(`Voice: ${best.name} · ${best.quality || best.precision}.`);
+        render();
+      } else setStatus('No alternative voice for this language — try another model.', 'err');
+    }
     else if (act === 'preview') await preview({ model: btn.dataset.model, voice: btn.dataset.voice });
     else if (act === 'preview-profile') {
       const p = state.profiles.find((x) => x.id === btn.dataset.id);
@@ -909,6 +933,9 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     if (v?.lang && v.lang !== state.selected.lang) {
       state.selected.lang = v.lang;
       ui.langSel.value = v.lang;
+    }
+    if (/robotic/.test(v?.quality || '')) {
+      setStatus(`${v.name} is the int8 voice — the fastest and the most robotic. Try “Use the least robotic voice” in the studio.`);
     }
     onVoiceChanged?.(state.selected);
   });
