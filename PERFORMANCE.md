@@ -490,3 +490,27 @@ cut is audible. And the level trim moved from “peak −0.7 dBFS” (a +11 dB l
 −24 dBFS RMS target with a +2.9 dB cap and a soft knee, which keeps int8 quantization noise where the
 model put it instead of lifting it into the formant band. Measured on the DSP voice: peak 0.73,
 RMS 0.089 for a normal sentence, against the reference voices at 0.05–0.08 RMS.
+
+## V.10 Phase 4 — male voice, character, and the rest of the UX pass
+
+**“Every voice is female.”** Correct, and not a selector bug: all four English voices in the sanoTTS
+family (`heart`, `heartnano`, `hfc`, `kristin`) plus `amy` are female teachers. The catalog does have
+male voices in other languages — `kareem` (Arabic), `thorsten` (German), `davefx` (Spanish), `cadu`
+(Portuguese), `mihai` (Romanian), `siwis` (French) — and they are now labelled in the table with a
+**Male / Female** filter; picking Male with English selected says “no English male neural voice in this
+family” instead of leaving an empty list.
+
+For an English male reading the honest option inside one 3.8 MB runtime is a pitch shift, so **Voice
+character** was added: `deep` (0.9×) resamples the chunk down and multiplies the duration knob by the
+same factor, so pitch drops and the rate is unchanged. Measured on `heartnano-dsp`, 3 sentences:
+`natural` 8.61 s / f0 178 Hz, `deep` 8.61 s / f0 160 Hz — 10% lower, same length, no new download.
+`bright` (1.08×) goes the other way. It is labelled as a DSP shift, not a different speaker, because
+that is what it is: it cannot add a male formant structure the model does not have. Adding a real
+English male voice means another model family (Kokoro's `am_michael`, or a Piper `ryan` build), not a
+knob; that is the next integration, not this one.
+
+**The rest of the pass.** The two new selects are 40 px tall and wrap with the others at 390 px
+(measured `scrollWidth === innerWidth` at 390 / 768 / 1280, no element crossing the right edge, no
+control under 24 px); `Male/Female/All` chips join the language chips in the studio; the level trim
+stays at −24 dBFS RMS so the int8 voices do not buzz; and the listening bar still reports first-audio
+time and RTF so “sounds bad” can be checked against a number.

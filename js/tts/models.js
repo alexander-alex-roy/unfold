@@ -112,6 +112,7 @@ export function voicesOf(modelId) {
       params: (v.frontFloats + v.decFloats) || null,
       precision: v.precision,
       quality: v.quality || '',
+      gender: v.gender || '',
       bytes: actualBytes(v),
       f32: weightBytesAt(v, 32),
       f16: weightBytesAt(v, 16),

@@ -47,7 +47,7 @@ const el = {
   studioBtn: $('#studioBtn'), listenMeta: $('#listenMeta'), installBtn: $('#installBtn'), updateToast: $('#updateToast'), updateReload: $('#updateReload'),
   libraryBtn: $('#libraryBtn'), assistantBtn: $('#assistantBtn'), readBtn: $('#readBtn'), markBtn: $('#markBtn'),
   librarySheet: $('#librarySheet'), libraryClose: $('#libraryClose'), librarySearch: $('#librarySearch'),
-  cameraInput: $('#cameraInput'), scanBtn: $('#scanBtn'), readBar: $('#readBar'), rateSel: $('#rateSel'),
+  cameraInput: $('#cameraInput'), scanBtn: $('#scanBtn'), readBar: $('#readBar'), rateSel: $('#rateSel'), pitchSel: $('#pitchSel'),
   firstRun: $('#firstRun'), firstRunClose: $('#firstRunClose'),
   assistantSheet: $('#assistantSheet'), assistantClose: $('#assistantClose'),
   readSheet: $('#readSheet'), readClose: $('#readClose'),
@@ -662,6 +662,7 @@ el.playBtn.addEventListener('click', async () => {
     const spoken = applyPronunciation(readText);
     const settings = reading?.settings?.() || S.reading;
     const rate = Number(el.rateSel?.value) || 1;
+    const pitch = Number(el.pitchSel?.value) || 1;
     const route = settings.mixedRoute === false ? null : (chunk) => {
       const lang = detectLanguage(chunk).lang;
       if (lang === 'ur' || lang === 'ar' || lang === 'fa') {
@@ -673,7 +674,7 @@ el.playBtn.addEventListener('click', async () => {
       if (model === 'urdu-nano') return { model: 'sanotts', voice: S.lastSano || 'heart' };
       return null;
     };
-    await reader.speak(spoken, { model, voice, from: from ?? 0, route, rate });
+    await reader.speak(spoken, { model, voice, from: from ?? 0, route, rate, pitch });
   } catch (err) {
     el.listenMeta.textContent = err.message || 'Speech failed.';
     reader.onState({ playing: false });
@@ -684,6 +685,8 @@ el.stopBtn.addEventListener('click', () => { reader.stop(); if (el.readBar) el.r
 try {
   const savedRate = Number(localStorage.getItem('unfold.rate.v1'));
   if ([0.85, 1, 1.15, 1.3].includes(savedRate)) el.rateSel.value = String(savedRate);
+  const savedPitch = Number(localStorage.getItem('unfold.pitch.v1'));
+  if ([0.9, 1, 1.08].includes(savedPitch)) el.pitchSel.value = String(savedPitch);
 } catch {}
 el.rateSel.addEventListener('change', async () => {
   try { localStorage.setItem('unfold.rate.v1', el.rateSel.value); } catch {}
@@ -699,6 +702,19 @@ el.rateSel.addEventListener('change', async () => {
   }
   setStatus(`Speaking rate ${rate}×.`);
 });
+el.pitchSel.addEventListener('change', async () => {
+  try { localStorage.setItem('unfold.pitch.v1', el.pitchSel.value); } catch {}
+  const pitch = Number(el.pitchSel.value) || 1;
+  const label = pitch < 1 ? 'deep' : pitch > 1 ? 'bright' : 'natural';
+  const run = reader.run;
+  if (reader.playing && run) {
+    run.opts.pitch = pitch;
+    setStatus(`Voice character ${label} — continuing from sentence ${run.index + 1}.`);
+    await reader.restartAt(run, run.index);
+    return;
+  }
+  setStatus(`Voice character ${label}.`);
+});
 el.prevBtn.addEventListener('click', () => reader.prev());
 el.nextBtn.addEventListener('click', () => reader.next());
 
@@ -706,9 +722,10 @@ async function downloadWav() {
   if (!readText) return;
   const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heart' };
   const rate = Number(el.rateSel?.value) || 1;
+  const pitch = Number(el.pitchSel?.value) || 1;
   el.listenMeta.textContent = 'Synthesizing the whole page to WAV…';
   try {
-    const blob = await reader.wavBlob(readText, { model, voice, rate });
+    const blob = await reader.wavBlob(readText, { model, voice, rate, pitch });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'page.wav';

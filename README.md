@@ -107,8 +107,18 @@ stop. Every chunk gets a 6 ms raised-cosine edge fade and is scaled to a −0.7 
 by a pause taken from its final punctuation (45 ms after a comma, 90–120 ms after a full stop), so
 joins do not click and the output is not muffled.
 
+**Voice character** — the third picker (`deep` / `natural` / `bright`) is a real DSP shift, not a
+different speaker: `deep` resamples the chunk down to 0.9× and gives the duration knob the lost length
+back, so pitch drops while the rate stays where it was set. piperlite and nano voices both honour it;
+`heart` has no duration knob, so there it also slows slightly and the tooltip says so. Persisted in
+`unfold.pitch.v1` and applied to WAV export too.
+
 **Voice studio** (sliders button next to the voice pickers) manages models, voices, downloads and
-custom packs. It shows measured sizes, parameter counts, per-precision estimates (FP32/FP16/INT8/INT4
+custom packs. The voices table takes a **Male / Female** filter and labels the measured gender of each
+voice: `kareem` (Arabic), `thorsten` (German), `davefx` (Spanish), `cadu` (Portuguese), `mihai`
+(Romanian) and `siwis` (French) are male. The English sanoTTS voices are all female — there is no
+English male neural voice in this family — so for an English male reading use **Voice character:
+deep**; the studio says so rather than pretending one of the four names is a man. It shows measured sizes, parameter counts, per-precision estimates (FP32/FP16/INT8/INT4
 derived from the checkpoint shapes), the license and source for each model, what is installed versus
 remote, the device tier and its limits, and a benchmark tab.
 

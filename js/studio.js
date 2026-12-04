@@ -65,6 +65,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     profiles: [],
     samples: [],
     lang: 'all',
+    gender: 'all',
     busy: false,
     bench: [],
     selected: readSaved() || { model: 'sanotts', voice: null, lang: null },
@@ -144,7 +145,7 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
     const list = all.filter((v) => !lang || v.lang === lang);
     const want = state.selected.model === model ? state.selected.voice : null;
     ui.voiceSel.innerHTML = list.length
-      ? list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.langLabel || v.lang)}${v.bytes ? ' · ' + kb(v.bytes) : ''}${v.profileId ? ' ★' : ''}${v.quality ? ' · ' + esc(v.quality) : ''}</option>`).join('')
+      ? list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.langLabel || v.lang)}${v.bytes ? ' · ' + kb(v.bytes) : ''}${v.profileId ? ' ★' : ''}${v.gender ? ' · ' + esc(v.gender) : ''}${v.quality ? ' · ' + esc(v.quality) : ''}</option>`).join('')
       : '<option value="">No voices — import one</option>';
     // No saved choice: take the measured recommendation for this device (heart
     // on a 4 GB+ machine, heartnano on a tight phone), not whatever is first.
@@ -276,7 +277,9 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
   function renderVoices() {
     if (state.selected.model && ui.modelSel.value) state.selected.model = ui.modelSel.value;
     const model = state.selected.model;
-    const list = reader.voices(model).filter((v) => state.lang === 'all' || v.lang === state.lang);
+    const list = reader.voices(model)
+      .filter((v) => state.lang === 'all' || v.lang === state.lang)
+      .filter((v) => state.gender === 'all' || (state.gender === 'male' ? v.gender === 'male' : v.gender !== 'male'));
     const langs = [...new Set(reader.voices(model).map((v) => v.lang))];
     const m = modelById(model) || state.custom.find((c) => c.id === model);
     const runtime = model === 'sanotts' ? mb1(RUNTIME_BYTES) + ' MB runtime' : model === 'urdu-nano' ? '1.6 MB vendored' : 'no download';
@@ -286,7 +289,12 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
           <button class="chip${state.lang === 'all' ? ' on' : ''}" data-lang="all" type="button">All</button>
           ${langs.map((l) => `<button class="chip${state.lang === l ? ' on' : ''}" data-lang="${esc(l)}" type="button">${esc(LANGUAGES[l] || l)}</button>`).join('')}
         </div>
-        <span class="opt-note">${esc(m?.name || model)} · ${runtime}${model === 'sanotts' ? ' · ' + list.length + ' voices' : ''}</span>
+        <div class="chips" id="genderChips">
+          <button class="chip${state.gender === 'all' ? ' on' : ''}" data-gender="all" type="button">All</button>
+          <button class="chip${state.gender === 'male' ? ' on' : ''}" data-gender="male" type="button">Male</button>
+          <button class="chip${state.gender === 'female' ? ' on' : ''}" data-gender="female" type="button">Female</button>
+        </div>
+        <span class="opt-note">${esc(m?.name || model)} · ${runtime}${model === 'sanotts' ? ' · ' + list.length + ' voices' : ''}${state.gender === 'male' && !list.length ? ' · no English male neural voice in this family — use Voice character “deep”' : ''}</span>
       </div>
       <div class="table-wrap"><table class="compare voices">
         <thead><tr><th>Voice</th><th>Language</th><th>Params</th><th>Precision</th><th>Weights</th><th>Status</th><th></th></tr></thead>
@@ -851,6 +859,8 @@ export function createStudio({ reader, getText, setStatus, onVoiceChanged }) {
   ui.sheet.addEventListener('click', async (e) => {
     const lang = e.target.closest('button[data-lang]');
     if (lang) { state.lang = lang.dataset.lang; render(); return; }
+    const gen = e.target.closest('button[data-gender]');
+    if (gen) { state.gender = gen.dataset.gender; render(); return; }
     const btn = e.target.closest('button[data-act]');
     if (!btn) return;
     const act = btn.dataset.act;

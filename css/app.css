@@ -788,3 +788,5 @@ html.contrast .doc { color: var(--ink); }
 @media (pointer: coarse) { .chip.scan { min-height: 44px; } }
 
 .listen-rate { width: auto; min-width: 74px; max-width: 24vw; padding: 4px 6px; font-size: 12px; }
+
+.listen-pitch { width: auto; min-width: 86px; max-width: 26vw; padding: 4px 6px; font-size: 12px; }

@@ -94,6 +94,7 @@ export function chunksOf(text, { max = 240, firstMax = 90 } = {}) {
 }
 
 const clampRate = (r) => Math.min(1.6, Math.max(0.7, Number(r) || 1));
+const clampPitch = (p) => Math.min(1.15, Math.max(0.85, Number(p) || 1));
 
 /** Match the model's own level instead of slamming every chunk to −0.7 dBFS.
  *  The reference voices sit near 0.05–0.08 RMS; boosting an int8 front end by
@@ -349,9 +350,13 @@ export class Reader {
     // piperlite has a native duration knob: a larger lengthScale is slower, so
     // speed is its reciprocal. No pitch shift, unlike resampling.
     const base = Number(target.lengthScale ?? descriptor.lengthScale) || 1;
-    const scale = base / clampRate(opts.rate);
-    const res = await engine.speak(text, { voice: descriptor, lengthScale: scale });
-    return { ...res, model: target.model, rtf: res.seconds ? res.synthMs / 1000 / res.seconds : 0 };
+    const pitch = clampPitch(opts.pitch);
+    // Pitch down is a resample (lower and longer); the duration knob then takes
+    // the extra length back out, so a deep voice speaks at the set speed.
+    const res = await engine.speak(text, { voice: descriptor, lengthScale: (base / clampRate(opts.rate)) * pitch });
+    if (pitch === 1) return { ...res, model: target.model, rtf: res.seconds ? res.synthMs / 1000 / res.seconds : 0 };
+    const pcm = resampled(res.pcm, pitch);
+    return { ...res, pcm, seconds: pcm.length / res.sampleRate, model: target.model, rtf: res.seconds ? res.synthMs / 1000 / res.seconds : 0 };
   }
 
   /** Produce the whole text as one PCM buffer. Used by the benchmark and by
