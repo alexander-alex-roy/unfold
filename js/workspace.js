@@ -209,7 +209,8 @@ export function createAssistant({ getParsed, getMeta, setStatus, copy }) {
     const blocks = parsedBlocks();
     if (!blocks.length) { statsEl.textContent = 'Parse a page first — the assistant works on the text Unfold recovered.'; return; }
     const st = readingStats(blocks);
-    statsEl.textContent = `${st.words.toLocaleString()} words · ${st.sentences} sentences · ${st.headings} headings · ${st.tables} tables · ~${st.minutes} min read`;
+    const n = (v, one, many = one + 's') => `${v.toLocaleString()} ${v === 1 ? one : many}`;
+    statsEl.textContent = `${n(st.words, 'word')} · ${n(st.sentences, 'sentence')} · ${n(st.headings, 'heading')} · ${n(st.tables, 'table')} · ~${st.minutes} min read`;
   }
 
   function copyBtn(label, text) {

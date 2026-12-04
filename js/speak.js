@@ -20,7 +20,7 @@ import {
   MODELS, modelById, voicesOf, probeDevice, recommendModel, recommendVoice, limitsFor, tierOf,
 } from './tts/models.js';
 import { SANOTTS_VOICES } from './tts/catalog.js';
-import { recordPerf, perfLabel } from './tts/perf.js';
+import { recordPerf, perfFor, perfLabel } from './tts/perf.js';
 
 const ARABIC = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
@@ -74,7 +74,12 @@ export function sentencesOf(text, maxChars = 240) {
 /** Sentences, then grouped into prosodic chunks: one short chunk first so
  *  speech starts fast, then longer chunks so intonation is not reset at every
  *  full stop. Sentence boundaries and final punctuation are preserved. */
-export function chunksOf(text, { max = 240, firstMax = 90 } = {}) {
+export function chunksOf(text, { max = 240, firstMax = 80 } = {}) {
+  // A chunk is the unit of scheduling: everything in it must be synthesized
+  // before the clock reaches its first sample. Long chunks therefore multiply
+  // any wait instead of absorbing it, so they are capped at roughly five
+  // seconds of speech even when the device allows more.
+  max = Math.min(max, 180);
   // Whole sentences only. A shorter first chunk is wanted for time to first
   // audio, but not at the price of cutting a sentence in half: the model gives
   // every chunk sentence-final intonation, so a mid-sentence cut is exactly
@@ -91,6 +96,24 @@ export function chunksOf(text, { max = 240, firstMax = 90 } = {}) {
   }
   if (buf) out.push(buf);
   return out;
+}
+
+/** Best place to cut a sentence the model cannot take whole: the comma,
+ *  semicolon or closing bracket nearest the middle, else the nearest space. */
+function bestCut(text) {
+  const mid = Math.floor(text.length / 2);
+  let best = 0, bestD = Infinity;
+  for (const m of text.matchAll(/[,;:)\]]\s/g)) {
+    const d = Math.abs(m.index - mid);
+    if (d < bestD) { bestD = d; best = m.index + 1; }
+  }
+  if (best) return best;
+  bestD = Infinity;
+  for (const m of text.matchAll(/\s/g)) {
+    const d = Math.abs(m.index - mid);
+    if (d < bestD) { bestD = d; best = m.index + 1; }
+  }
+  return best;
 }
 
 const clampRate = (r) => Math.min(1.6, Math.max(0.7, Number(r) || 1));
@@ -396,7 +419,10 @@ export class Reader {
     // synthesizes chunk N+1 while N plays, and when that takes longer than N's
     // audio the page runs dry and sounds like it stops and restarts. Say so,
     // and point at the fast voice that is already the default.
-    const perf = perfLabel(target.model, target.voiceId);
+    // perfLabel() is a human sentence, perfFor() is the record. Reading `.rtf`
+    // off the string gave NaN, so the warning and the pre-switch below never
+    // fired even when the voice had been measured three runs in a row.
+    const perf = perfFor(target.model, target.voiceId);
     const lastRtf = Number(perf?.rtf) || 0;
     if (lastRtf > 0.7) {
       this.onState({
@@ -510,7 +536,7 @@ export class Reader {
     // is not written back, so the next Play tries their voice again.
     let switchedFrom = null;
     if (target.model === 'sanotts' && target.voiceId !== 'heartnano-dsp') {
-      const slowRtf = Number(perfLabel(target.model, target.voiceId)?.rtf) || 0;
+      const slowRtf = Number(perfFor(target.model, target.voiceId)?.rtf) || 0;
       if (slowRtf > 0.7) {
         switchedFrom = target.voiceId;
         target = this.resolve({ ...opts, voice: 'heartnano-dsp', lengthScale: null });
@@ -557,7 +583,7 @@ export class Reader {
       const clear = () => { if (ctx.state === 'running') { ctx.removeEventListener('statechange', clear); this.onState({ playing: this.playing, resumed: true }); } };
       ctx.addEventListener('statechange', clear);
     } else if (switchedFrom) {
-      const rtf = Number(perfLabel('sanotts', switchedFrom)?.rtf) || 0;
+      const rtf = Number(perfFor('sanotts', switchedFrom)?.rtf) || 0;
       this.onState({
         playing: true, stage: 'loading',
         warning: `${switchedFrom} synthesizes at ${rtf.toFixed(1)}× real time on this device, which pauses between sentences — reading with heartnano-dsp instead.`,
@@ -600,8 +626,45 @@ export class Reader {
     const text = run.sentences[i];
     const route = typeof run.opts.route === 'function' ? run.opts.route(text) : null;
     const target = route ? this.resolve({ ...run.opts, ...route }) : run.target;
-    const res = await this.synthesizeChunk(text, target, run.opts);
-    return { res, target };
+    const t0 = now();
+    const res = await this.synthesizeChunk(text, target, run.opts).catch((err) => {
+      // The neural frontend has a hard phoneme budget (207 tokens including
+      // BOS/EOS for sanoTTS). A long sentence blows it and used to be dropped
+      // with "sentence N failed": re-synthesize it in two halves instead.
+      if (!/maximum|token|too long/i.test(err.message) || text.length < 60) throw err;
+      return this.synthesizeSplit(text, target, run.opts, err);
+    });
+    return { res, target, wallMs: now() - t0 };
+  }
+
+  /** Synthesize text that overflows the model's phoneme budget by cutting it at
+   *  the best comma/word boundary and joining the pieces. Recurses, so even a
+   *  paragraph-sized chunk still comes back as audio. */
+  async synthesizeSplit(text, target, opts, cause) {
+    const cut = bestCut(text);
+    if (!cut) throw cause;
+    const parts = [];
+    for (const part of [text.slice(0, cut), text.slice(cut)]) {
+      const p = part.trim();
+      if (!p) continue;
+      const r = await this.synthesizeChunk(p, target, opts).catch((err) => {
+        if (!/maximum|token|too long/i.test(err.message) || p.length < 60) throw err;
+        return this.synthesizeSplit(p, target, opts, err);
+      });
+      parts.push(r);
+    }
+    if (!parts.length) throw cause;
+    const rate = parts[0].sampleRate;
+    const gap = Math.round(rate * 0.06);
+    const total = parts.reduce((n, r) => n + r.pcm.length, 0) + gap * (parts.length - 1);
+    const pcm = new Float32Array(total);
+    let off = 0;
+    for (const r of parts) { pcm.set(r.pcm, off); off += r.pcm.length + gap; }
+    const seconds = pcm.length / rate;
+    const synthMs = parts.reduce((n, r) => n + (r.synthMs || 0), 0);
+    return { pcm, sampleRate: rate, seconds, synthMs, model: target.model, voice: target.voiceId,
+      bytes: parts.reduce((n, r) => n + (r.bytes || 0), 0), phonemes: null, g2pMs: null,
+      rtf: seconds ? synthMs / 1000 / seconds : 0, split: parts.length };
   }
 
   async playRun(run) {
@@ -619,8 +682,9 @@ export class Reader {
       if (!ready.has(i)) ready.set(i, this.renderChunk(run, i).catch((err) => ({ error: err })));
       return ready.get(i);
     };
+    // One chunk is enough to start: waiting for two doubles time-to-first-audio
+    // on a slow first load, and the loop renders i+1 as soon as i is scheduled.
     render(run.index);
-    if (run.index + 1 < run.sentences.length) render(run.index + 1);
 
     for (let i = run.index; i < run.sentences.length; i++) {
       run.index = i;
@@ -642,13 +706,20 @@ export class Reader {
       // hears a sentence-length wait between every sentence. Finish the page on
       // the fast voice and say so; the stored choice is untouched, so the next
       // Play tries the user's voice again.
-      if (i === run.index && !run.switched && res.rtf > 0.7 && run.sentences.length > 3) {
+      // "Slow" must include time spent loading/compiling, because that is what
+      // the listener waits through: a voice can report a healthy inference RTF
+      // and still take 40 s on its first sentence.
+      const wallRtf = prepared.wallMs / 1000 / Math.max(0.25, res.seconds);
+      const slow = res.rtf > 0.7 || wallRtf > 1.0 || prepared.wallMs > Math.max(3000, res.seconds * 1500);
+      if (i === run.index && !run.switched && slow && run.sentences.length > 1) {
         run.switched = true;
         const fast = this.resolve({ model: 'sanotts', voice: 'heartnano-dsp', rate });
         if (fast && fast.voiceId !== target.voiceId) {
           run.target = fast;
           run.opts = { ...run.opts, route: null, model: 'sanotts', voice: 'heartnano-dsp' };
-          this.onState({ playing: true, warning: `${target.name || 'This voice'} renders at ${res.rtf.toFixed(1)}× real time; the rest of the page uses heartnano-dsp.` });
+          // Drop the in-flight slow render so the next chunk starts at once.
+          ready.clear();
+          this.onState({ playing: true, warning: `${target.name || 'This voice'} needs ${(prepared.wallMs / 1000).toFixed(1)} s for the first sentence; the rest of the page uses heartnano-dsp.` });
         }
       }
       // Start on the next one now, so it is ready when this chunk ends.
@@ -670,7 +741,7 @@ export class Reader {
       const at = Math.max(ctx.currentTime + 0.03, nextAt);
       // If the queue ran dry the next chunk starts late; say how late rather
       // than leaving a silent hole with no explanation on screen.
-      if (nextAt && ctx.currentTime - nextAt > 0.35) {
+      if (played > 0 && nextAt && ctx.currentTime - nextAt > 0.35) {
         this.onState({ playing: true, warning: `Synthesis ran ${(ctx.currentTime - nextAt).toFixed(1)} s behind; a faster voice removes the gap.` });
       }
       src.start(at);
@@ -694,8 +765,11 @@ export class Reader {
 
       if (!run.firstAt) {
         run.firstAt = now();
+        // Measure the voice that actually produced this chunk. When a slow
+        // voice is swapped mid-run, run.target has already moved to the fast
+        // one, and recording that would teach the next run the wrong number.
         recordPerf({
-          model: run.target.model, voice: run.target.voiceId,
+          model: target.model, voice: target.voiceId,
           rtf: res.rtf, ttfaMs: run.firstAt - run.start, synthMs: res.synthMs,
           seconds: res.seconds, bytes: res.bytes, cached: true,
         });
@@ -707,7 +781,7 @@ export class Reader {
           seconds: played,
           sampleRate: res.sampleRate,
           rtf: res.rtf, synthMs: res.synthMs,
-          voice: run.target.voiceId, model: run.target.model,
+          voice: target.voiceId, model: target.model,
           sentences: run.sentences.length, sentence: i,
           bytes: res.bytes, cached: true,
         });

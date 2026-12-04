@@ -834,3 +834,11 @@ html.contrast .doc { color: var(--ink); }
   .voice-grid .opt-label { margin-top: 6px; font-size: 10.5px; }
   .voice-chip { max-width: 42vw; }
 }
+
+/* The saved/bookmarked chip is the longest control in the bar. On a phone its
+   label costs a whole extra row, so it keeps the icon and the accessible name. */
+@media (max-width: 430px) {
+  #markBtn { font-size: 0; width: 38px; padding: 0; }
+  #markBtn::after { content: '☆'; font-size: 15px; line-height: 1; }
+  .voice-chip { max-width: 116px; }
+}

@@ -641,10 +641,13 @@ reader.onState = (st) => {
   } else if (st.done) el.listenMeta.textContent = 'Finished.';
 };
 
-el.playBtn.addEventListener('click', async () => {
-  if (reader.playing) { reader.pause(); return; }
-  if (reader.paused) { reader.resume(); return; }
-  if (!readText) return;
+/* Start reading a stretch of text with the current voice settings. Used by the
+   Play button and by clicking a block in the preview; keeping one path means a
+   pronunciation fix, a mixed-script route or a speed change cannot apply to one
+   entry point and not the other. */
+async function startReading(text, { from = 0 } = {}) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
   if (S.busy) {
     // A 258M OCR pass and a voice stack at the same time is how a phone runs
     // out of memory. One heavy job at a time; the reader is told why.
@@ -658,11 +661,9 @@ el.playBtn.addEventListener('click', async () => {
     // create and resume the context here, synchronously, before any await.
     try { reader.audioCtx().resume().catch(() => {}); } catch {}
     const { model, voice } = studio?.selection || { model: 'sanotts', voice: 'heart' };
-    const from = S.resumeAt;
-    S.resumeAt = null;
     // A pronunciation correction is a whole-word substitution, applied after
     // the text is final and before the phonemizer sees it.
-    const spoken = applyPronunciation(readText);
+    const spoken = applyPronunciation(clean);
     const settings = reading?.settings?.() || S.reading;
     const rate = Number(el.rateSel?.value) || 1;
     const pitch = Number(el.pitchSel?.value) || 1;
@@ -677,14 +678,28 @@ el.playBtn.addEventListener('click', async () => {
       if (model === 'urdu-nano') return { model: 'sanotts', voice: S.lastSano || 'heart' };
       return null;
     };
-    await reader.speak(spoken, { model, voice, from: from ?? 0, route, rate, pitch });
+    await reader.speak(spoken, { model, voice, from, route, rate, pitch });
   } catch (err) {
     el.listenMeta.textContent = err.message || 'Speech failed.';
     reader.onState({ playing: false });
   }
+}
+
+el.playBtn.addEventListener('click', async () => {
+  if (reader.playing) { reader.pause(); return; }
+  if (reader.paused) { reader.resume(); return; }
+  if (!readText) return;
+  const from = S.resumeAt;
+  S.resumeAt = null;
+  await startReading(readText, { from: from ?? 0 });
 });
 
-el.stopBtn.addEventListener('click', () => { reader.stop(); if (el.readBar) el.readBar.style.transform = 'scaleX(0)'; });
+
+el.stopBtn.addEventListener('click', () => {
+  reader.stop();
+  if (el.readBar) el.readBar.style.transform = 'scaleX(0)';
+  if (el.listenMeta) el.listenMeta.textContent = 'Stopped.';
+});
 try {
   const savedRate = Number(localStorage.getItem('unfold.rate.v1'));
   if ([0.85, 1, 1.15, 1.3].includes(savedRate)) el.rateSel.value = String(savedRate);
@@ -1013,6 +1028,19 @@ el.overlay.addEventListener('click', (e) => {
   if (!box) return;
   const target = $(`[data-el="${box.dataset.el}"]`, el.panes.preview);
   target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+});
+/* Click a paragraph to read from there, the way a reading app should: the
+   block is where the eye already is, so it is also the natural start point.
+   Text selection wins, and the end of the page simply stops. */
+el.panes.preview.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-el]');
+  if (!t || !S.result || String(getSelection() || '').length > 3) return;
+  const blocks = S.parsed?.blocks || [];
+  const at = blocks.findIndex((b) => b.id === t.dataset.el);
+  if (at < 0) return;
+  const rest = blocks.slice(at).map((b) => blockText(b)).filter(Boolean).join('\n').trim();
+  if (!rest) return;
+  startReading(rest, { from: 0 });
 });
 el.panes.preview.addEventListener('mouseover', (e) => {
   const t = e.target.closest('[data-el]');

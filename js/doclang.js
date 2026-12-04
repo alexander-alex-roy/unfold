@@ -87,14 +87,20 @@ function inlineNodes(nodes) {
   return out;
 }
 
-const clean = (s) => String(s).replace(/\s+/g, ' ').trim();
+/* De-hyphenate OCR line breaks: a page breaks "calcu-lations" across lines and
+   the model reports it as "calcu- lations". Joining it is what a reader expects
+   in the preview, the Markdown, the JSON and the speech. Only a lowercase
+   continuation is joined, so "2026- Q3" and "COVID- 19" keep their hyphen. */
+const rejoinHyphen = (s) => s.replace(/(\p{Ll})-[ \t\u00a0]+(\p{Ll})/gu, '$1$2');
+
+const clean = (s) => rejoinHyphen(String(s).replace(/\s+/g, ' ')).trim();
 
 function inlineText(nodes) {
   return clean(inlineNodes(nodes).map((n) => n.v).join(''));
 }
 
 function inlineMd(nodes) {
-  return inlineNodes(nodes).map((n) => {
+  const out = inlineNodes(nodes).map((n) => {
     let t = n.v.replace(/([\\`*_[\]#])/g, '\\$1');
     if (n.c) t = '`' + n.v + '`';
     if (n.math) t = '$' + n.v + '$';
@@ -106,10 +112,11 @@ function inlineMd(nodes) {
     if (n.href) t = `[${t}](${n.href})`;
     return t;
   }).join('').replace(/[ \t]+/g, ' ').trim();
+  return rejoinHyphen(out);
 }
 
 function inlineHtml(nodes) {
-  return inlineNodes(nodes).map((n) => {
+  const out = inlineNodes(nodes).map((n) => {
     let t = esc(n.v);
     if (n.c) t = `<code>${t}</code>`;
     if (n.math) t = `<span class="math">${t}</span>`;
@@ -123,6 +130,7 @@ function inlineHtml(nodes) {
     if (n.href) t = `<a href="${esc(n.href)}" target="_blank" rel="noopener">${t}</a>`;
     return t;
   }).join('');
+  return rejoinHyphen(out);
 }
 
 /* ── parser ──────────────────────────────────────────────── */
