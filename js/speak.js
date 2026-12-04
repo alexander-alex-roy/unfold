@@ -107,9 +107,16 @@ const clampPitch = (p) => Math.min(1.15, Math.max(0.85, Number(p) || 1));
  *  exactly what it was doing: measured trailing silence was ~0.5 s per chunk.
  *  A 25 ms lead and 40 ms tail stay so plosives and fricatives survive. */
 function trimSilence(pcm, sampleRate, { lead = 25, tail = 40, threshold = 0.004 } = {}) {
+  // Quantised voices do not go to true zero: their "silence" is low-level hiss.
+  // A fixed floor therefore trims nothing and a chunk keeps half a second of
+  // dead air on each side, which plays as the gap between sentences. Judge the
+  // edges against the chunk's own peak instead.
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) { const v = Math.abs(pcm[i]); if (v > peak) peak = v; }
+  const thr = Math.max(threshold, peak * 0.02);
   let a = 0, b = pcm.length - 1;
-  while (a < pcm.length && Math.abs(pcm[a]) < threshold) a++;
-  while (b > a && Math.abs(pcm[b]) < threshold) b--;
+  while (a < pcm.length && Math.abs(pcm[a]) < thr) a++;
+  while (b > a && Math.abs(pcm[b]) < thr) b--;
   if (a >= b) return pcm;
   const l = Math.max(0, a - Math.round(sampleRate * lead / 1000));
   const t = Math.min(pcm.length, b + Math.round(sampleRate * tail / 1000));
@@ -586,34 +593,66 @@ export class Reader {
     return { streamed: true, sentences: sentences.length, model: target.model, voice: target.voiceId };
   }
 
+  // One sentence, in the right voice: a mixed page can hand each sentence to a
+  // different voice (Arabic script to the Urdu voice, Latin back to the chosen
+  // one), so routing happens here and not once per run.
+  async renderChunk(run, i) {
+    const text = run.sentences[i];
+    const route = typeof run.opts.route === 'function' ? run.opts.route(text) : null;
+    const target = route ? this.resolve({ ...run.opts, ...route }) : run.target;
+    const res = await this.synthesizeChunk(text, target, run.opts);
+    return { res, target };
+  }
+
   async playRun(run) {
     const ctx = this.ctx;
     const rate = clampRate(run.opts.rate);
     let nextAt = ctx.currentTime + 0.06;
     let played = 0;
 
+    // Pre-render two chunks before the first sample is scheduled, so the opening
+    // is never starved by a slow first synthesis, and keep one chunk in hand
+    // while the current one plays. Without this the audio clock could reach the
+    // end of chunk N before N+1 existed, which is heard as a long silent pause.
+    const ready = new Map();
+    const render = (i) => {
+      if (!ready.has(i)) ready.set(i, this.renderChunk(run, i).catch((err) => ({ error: err })));
+      return ready.get(i);
+    };
+    render(run.index);
+    if (run.index + 1 < run.sentences.length) render(run.index + 1);
+
     for (let i = run.index; i < run.sentences.length; i++) {
       run.index = i;
       if (run.stop) return;
       const text = run.sentences[i];
-      // A mixed page can hand each sentence to a different voice: Arabic
-      // script to the Urdu voice, Latin runs back to the chosen voice. The
-      // router is supplied by the caller; without one the whole page uses the
-      // selected voice, exactly as before.
-      const route = typeof run.opts.route === 'function' ? run.opts.route(text) : null;
-      const target = route ? this.resolve({ ...run.opts, ...route }) : run.target;
-      let res;
-      try {
-        res = await this.synthesizeChunk(text, target, run.opts);
-      } catch (err) {
-        if (run.stop) return;
+      const prepared = await render(i);
+      ready.delete(i);
+      if (run.stop) return;
+      if (prepared.error) {
         // One failed sentence should not kill the whole page: try the next.
         run.errors = (run.errors || 0) + 1;
-        this.onState({ playing: true, warning: `Sentence ${i + 1} failed: ${err.message}` });
-        if (run.errors > 2) throw err;
+        this.onState({ playing: true, warning: `Sentence ${i + 1} failed: ${prepared.error.message}` });
+        if (run.errors > 2) throw prepared.error;
         continue;
       }
-      if (run.stop) return;
+      const { res, target } = prepared;
+      // The first chunk measured this voice. If it renders slower than real
+      // time the queue can never keep ahead of the clock, and the listener
+      // hears a sentence-length wait between every sentence. Finish the page on
+      // the fast voice and say so; the stored choice is untouched, so the next
+      // Play tries the user's voice again.
+      if (i === run.index && !run.switched && res.rtf > 0.7 && run.sentences.length > 3) {
+        run.switched = true;
+        const fast = this.resolve({ model: 'sanotts', voice: 'heartnano-dsp', rate });
+        if (fast && fast.voiceId !== target.voiceId) {
+          run.target = fast;
+          run.opts = { ...run.opts, route: null, model: 'sanotts', voice: 'heartnano-dsp' };
+          this.onState({ playing: true, warning: `${target.name || 'This voice'} renders at ${res.rtf.toFixed(1)}× real time; the rest of the page uses heartnano-dsp.` });
+        }
+      }
+      // Start on the next one now, so it is ready when this chunk ends.
+      if (i + 1 < run.sentences.length) render(i + 1);
 
       const buffer = ctx.createBuffer(1, res.pcm.length, res.sampleRate);
       // 6 ms raised-cosine edges kill the click at every chunk join; the gap
@@ -629,6 +668,11 @@ export class Reader {
         && (target.descriptor?.runtime || this.descriptorFor(target)?.runtime) !== 'snt_nano';
       if (!nativeRate) src.playbackRate.value = rate;
       const at = Math.max(ctx.currentTime + 0.03, nextAt);
+      // If the queue ran dry the next chunk starts late; say how late rather
+      // than leaving a silent hole with no explanation on screen.
+      if (nextAt && ctx.currentTime - nextAt > 0.35) {
+        this.onState({ playing: true, warning: `Synthesis ran ${(ctx.currentTime - nextAt).toFixed(1)} s behind; a faster voice removes the gap.` });
+      }
       src.start(at);
       run.lastAt = now();
       const spoken = buffer.duration / (nativeRate ? 1 : rate);

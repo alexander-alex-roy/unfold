@@ -204,11 +204,11 @@ export function tierOf(d) {
  *  queued ahead of playback, voices kept in memory, concurrent downloads. */
 export function limitsFor(tier) {
   switch (tier) {
-    case 'minimal': return { chars: 140, lookahead: 2.5, maxLoadedVoices: 1, parallelDownloads: 1 };
-    case 'low': return { chars: 160, lookahead: 3, maxLoadedVoices: 1, parallelDownloads: 1 };
-    case 'mobile': return { chars: 200, lookahead: 4, maxLoadedVoices: 1, parallelDownloads: 1 };
-    case 'high': return { chars: 300, lookahead: 8, maxLoadedVoices: 2, parallelDownloads: 2 };
-    default: return { chars: 240, lookahead: 6, maxLoadedVoices: 2, parallelDownloads: 2 };
+    case 'minimal': return { chars: 140, lookahead: 4, maxLoadedVoices: 1, parallelDownloads: 1 };
+    case 'low': return { chars: 160, lookahead: 6, maxLoadedVoices: 1, parallelDownloads: 1 };
+    case 'mobile': return { chars: 200, lookahead: 8, maxLoadedVoices: 1, parallelDownloads: 1 };
+    case 'high': return { chars: 300, lookahead: 16, maxLoadedVoices: 2, parallelDownloads: 2 };
+    default: return { chars: 240, lookahead: 12, maxLoadedVoices: 2, parallelDownloads: 2 };
   }
 }
 
