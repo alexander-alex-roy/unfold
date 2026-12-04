@@ -604,6 +604,18 @@ setEngine('browser');
 initDevice();
 applyZoom();
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+/* The worker adds COOP/COEP so the page becomes crossOriginIsolated, which is
+   what enables SharedArrayBuffer and therefore multi-threaded WASM. Hosts that
+   already send those headers (our dev server, Netlify) are isolated on the
+   first load; static hosts like GitHub Pages are not, so we register the
+   worker and reload once it takes control. */
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js', { scope: './' }).then(() => {
+    if (crossOriginIsolated || navigator.serviceWorker.controller) return;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (sessionStorage.getItem('dw.reloaded') === '1') return;
+      sessionStorage.setItem('dw.reloaded', '1');
+      location.reload();
+    });
+  }).catch(() => {});
 }
